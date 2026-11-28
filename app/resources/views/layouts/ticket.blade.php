@@ -23,7 +23,6 @@
         <div class="tix-wrap flex h-16 items-center gap-4 lg:h-[72px] lg:gap-8">
             <a href="{{ route('home') }}" class="flex shrink-0 items-center gap-2" aria-label="{{ $tixName }} 홈">
                 @include('partials.brand-logo', ['h' => 46])
-                <span class="theme-keep rounded-md bg-ink px-1.5 py-0.5 font-display text-[10px] font-bold tracking-wider text-pick ring-1 ring-white/10 lg:text-[11px]">TICKET</span>
             </a>
 
             <form action="{{ route('shows.search') }}" method="get" role="search" class="relative hidden max-w-[440px] flex-1 md:block">
