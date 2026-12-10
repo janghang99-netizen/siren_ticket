@@ -30,25 +30,71 @@ class SettlementService
      *
      * @return Collection<int, array{vendor:Vendor, count:int, gross:int, coupon:int, mileage:int, commission:int, vat:int, payout:int, first:string, last:string}>
      */
-    public function pendingByVendor(?string $from = null, ?string $to = null): Collection
+    public function pendingByVendor(?string $from = null, ?string $to = null, ?int $vendorId = null): Collection
     {
-        $vatRate = (float) Setting::get('commission_vat_rate');
-
-        return PgSettlementService::whereDue($this->oneshotQuery($from, $to))   // 정산예정일이 지난 주문만
+        return PgSettlementService::whereDue($this->oneshotQuery($from, $to, $vendorId))   // 정산예정일이 지난 주문만
             ->get()->filter(fn (Order $o) => $o->store?->vendor_id)
             ->groupBy(fn (Order $o) => $o->store->vendor_id)
-            ->map(function (Collection $g, $vid) use ($vatRate) {
-                $gross = (int) $g->sum('total_amount');
-                $coupon = (int) $g->sum(fn (Order $o) => $o->coupon_funded_by === 'vendor' ? $o->coupon_discount : 0);
-                $mileage = (int) $g->sum('mileage_earn');
-                $commission = (int) $g->sum(fn (Order $o) => $o->commission());
-                $vat = (int) round($commission * $vatRate / 100);
-
-                return ['vendor' => Vendor::find($vid), 'count' => $g->count(), 'gross' => $gross, 'coupon' => $coupon, 'mileage' => $mileage,
-                    'commission' => $commission, 'vat' => $vat, 'payout' => $gross - $coupon - $commission - $vat - $mileage,
-                    'first' => $g->min('created_at')->toDateString(), 'last' => $g->max('created_at')->toDateString()];
-            })
+            ->map(fn (Collection $g, $vid) => $this->pendingRow($g, (int) $vid))
             ->filter(fn ($r) => $r['vendor'])->sortBy(fn ($r) => $r['vendor']->name)->values();
+    }
+
+    /** 주간 정산 첫 회의 끝 날짜 — 이 날까지 밀린 주문은 주로 쪼개지 않고 '첫 정산분' 한 줄 (원본 $wk_first_end) */
+    public const FIRST_BUNDLE_END = '2026-11-20';
+
+    /** 이번 주에 정산할 끝 날짜 = 이번 주 월요일의 10일 전 금요일 (카드 확정 10일, 원본 $wk2_fri). 예: 12/7(월) → 11/27(금) */
+    public static function weeklyCutoff(?CarbonInterface $today = null): string
+    {
+        return Carbon::parse($today ?? now())->startOfWeek(CarbonInterface::MONDAY)->subDays(10)->toDateString();
+    }
+
+    /**
+     * 정산 기간별 대기목록 (원본 go_money.php 2026-11-26·12-03 $wk_bucket) — 업체 × 정산 기간 한 줄.
+     *  - 첫 정산분: 지난 정산완료 주문의 마지막 주문일 다음 날 ~ 11-20 한 줄. 그 뒤는 토~금 한 주에 한 줄, weeklyCutoff() 까지만.
+     *  - 지난 정산보다 오래된 미정산 주문은 줄에 넣지 않고 old 로 따로 알린다.
+     *  - 한 업체에 줄이 여럿이면 가장 오래된 줄(is_first)만 [정산완료] — 카드 정산 기간이 앞 정산에 이어지기 때문.
+     *
+     * @return array{rows:Collection, old:Collection} rows = pendingByVendor 줄 + start(?Y-m-d)·end·is_first
+     */
+    public function pendingByWeek(?int $vendorId = null): array
+    {
+        $rows = collect();
+        $old = collect();
+        $groups = PgSettlementService::whereDue($this->oneshotQuery(null, self::weeklyCutoff(), $vendorId))
+            ->get()->filter(fn (Order $o) => $o->store?->vendor_id)->groupBy(fn (Order $o) => $o->store->vendor_id);
+
+        foreach (Vendor::whereIn('id', $groups->keys())->orderBy('name')->get() as $vendor) {
+            $prev = Order::whereHas('store', fn ($q) => $q->where('vendor_id', $vendor->id))->where('status', OrderStatus::Settled->value)->max('created_at');
+            $firstFrom = $prev ? Carbon::parse($prev)->addDay()->toDateString() : null;
+            [$late, $in] = $groups[$vendor->id]->partition(fn (Order $o) => $firstFrom
+                && $o->created_at->toDateString() <= self::FIRST_BUNDLE_END && $o->created_at->toDateString() < $firstFrom);
+            if ($late->isNotEmpty()) {
+                $old->push(['before' => Carbon::parse($firstFrom)->subDay()->toDateString()] + $this->pendingRow($late, $vendor->id));
+            }
+            // 주문일이 속한 주의 금요일로 묶는다. 첫 정산분 끝보다 이르면 그 날로 올린다
+            $weeks = $in->groupBy(fn (Order $o) => max(self::FIRST_BUNDLE_END,
+                $o->created_at->copy()->addDays((12 - $o->created_at->dayOfWeek) % 7)->toDateString()))->sortKeys();
+            foreach ($weeks->keys() as $i => $end) {
+                $start = $end <= self::FIRST_BUNDLE_END ? $firstFrom : Carbon::parse($end)->subDays(6)->toDateString();
+                $rows->push(['start' => $start, 'end' => $end, 'is_first' => $i === 0] + $this->pendingRow($weeks[$end], $vendor->id));
+            }
+        }
+
+        return ['rows' => $rows, 'old' => $old];
+    }
+
+    /** 대기목록 한 줄의 금액 (주문 묶음 → 합계) */
+    private function pendingRow(Collection $g, int $vid): array
+    {
+        $gross = (int) $g->sum('total_amount');
+        $coupon = (int) $g->sum(fn (Order $o) => $o->coupon_funded_by === 'vendor' ? $o->coupon_discount : 0);
+        $mileage = (int) $g->sum('mileage_earn');
+        $commission = (int) $g->sum(fn (Order $o) => $o->commission());
+        $vat = (int) round($commission * (float) Setting::get('commission_vat_rate') / 100);
+
+        return ['vendor' => Vendor::find($vid), 'count' => $g->count(), 'gross' => $gross, 'coupon' => $coupon, 'mileage' => $mileage,
+            'commission' => $commission, 'vat' => $vat, 'payout' => $gross - $coupon - $commission - $vat - $mileage,
+            'first' => $g->min('created_at')->toDateString(), 'last' => $g->max('created_at')->toDateString()];
     }
 
     /**
@@ -56,9 +102,9 @@ class SettlementService
      *
      * @return Collection<int, array{vendor:Vendor, count:int, orders:int, amount:int, first_due:string}>
      */
-    public function notDueByVendor(?string $from = null, ?string $to = null): Collection
+    public function notDueByVendor(?string $from = null, ?string $to = null, ?int $vendorId = null): Collection
     {
-        return PgSettlementService::whereNotDue($this->oneshotQuery($from, $to))->withCount('items')
+        return PgSettlementService::whereNotDue($this->oneshotQuery($from, $to, $vendorId))->withCount('items')
             ->get()->filter(fn (Order $o) => $o->store?->vendor_id)
             ->groupBy(fn (Order $o) => $o->store->vendor_id)
             ->map(fn (Collection $g, $vid) => ['vendor' => Vendor::find($vid), 'count' => (int) $g->sum('items_count'), 'orders' => $g->count(),
@@ -67,10 +113,11 @@ class SettlementService
     }
 
     /** 원샷 판매자 정산이 보는 주문: 수령완료·정산서 없음(원본에서 옮겨 온 주문 포함), 주문일 기간 */
-    private function oneshotQuery(?string $from, ?string $to): \Illuminate\Database\Eloquent\Builder
+    private function oneshotQuery(?string $from, ?string $to, ?int $vendorId = null): \Illuminate\Database\Eloquent\Builder
     {
         return Order::with('store:id,vendor_id')
             ->where('status', OrderStatus::PickedUp->value)->whereNull('settlement_id')
+            ->when($vendorId, fn ($q) => $q->whereHas('store', fn ($s) => $s->where('vendor_id', $vendorId)))
             ->when($from, fn ($q) => $q->where('created_at', '>=', $from.' 00:00:00'))
             ->when($to, fn ($q) => $q->where('created_at', '<=', $to.' 23:59:59'));
     }

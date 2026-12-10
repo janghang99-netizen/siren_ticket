@@ -1,6 +1,6 @@
-{{-- 카드결제 기준 정산금액 설명 (원본 다담다 sp_card_note). $c = PgSettlementService::cardSettle(), $old = 주문 기준 정산금액, $src = pending|done --}}
+{{-- 카드결제 기준 정산금액 설명 (원본 다담다 sp_card_note). $c = PgSettlementService::cardSettle(), $old = 주문 기준 정산금액, $src = pending|done, $wide = 대기목록 넓은 칸(왼쪽 정렬) --}}
 @if ($c['ok'])
-    <div class="mt-2 border-t border-dotted border-ink/15 pt-1.5 text-right text-[11px] font-normal leading-5 text-mist">
+    <div class="{{ ($wide ?? false) ? 'text-left' : 'mt-2 border-t border-dotted border-ink/15 pt-1.5 text-right' }} text-[11px] font-normal leading-5 text-mist">
         카드결제 기준 · 승인일 <span class="num">{{ $c['from'] }} ~ {{ $c['to'] }}</span><br>
         카드 <span class="num">{{ number_format($c['card']) }}</span> − 이용료 <span class="num">{{ number_format($c['fee']) }}</span> − 부가세 <span class="num">{{ number_format($c['vat']) }}</span><br>
         <span class="opacity-70">(주문 기준 <span class="num">{{ number_format($old) }}</span> · 현금·이체 포함)</span><br>

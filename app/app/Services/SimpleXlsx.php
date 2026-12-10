@@ -7,16 +7,17 @@ use ZipArchive;
 
 /**
  * 시트 여러 개짜리 xlsx 를 라이브러리 없이 만든다 (정산 보고서 엑셀 — 원본은 브라우저 SheetJS 로 만들었음).
- *  숫자는 숫자 셀, 나머지는 글자 셀(inlineStr). 서식·수식 없음.
+ *  숫자는 숫자 셀, 나머지는 글자 셀(inlineStr). 서식 없음. 수식 칸은 ['f' => 수식, 'v' => 값].
  */
 class SimpleXlsx
 {
     /**
      * @param  array<string, array<int, array<int, mixed>>>  $sheets  시트 이름 => 줄 목록
      * @param  array<string, array<int, int>>  $widths  시트 이름 => 칸 너비(글자 수)
+     * @param  array<string, array<int, string>>  $merges  시트 이름 => 합칠 칸 (예: 'A1:C1')
      * @return string xlsx 바이너리
      */
-    public static function make(array $sheets, array $widths = []): string
+    public static function make(array $sheets, array $widths = [], array $merges = []): string
     {
         if (! class_exists(ZipArchive::class)) {
             throw new RuntimeException('서버에 zip 기능이 없어 엑셀을 만들 수 없어요.');
@@ -56,7 +57,9 @@ class SimpleXlsx
                 $xml .= '<row r="'.($r + 1).'">';
                 foreach (array_values($row) as $c => $v) {
                     $ref = self::col($c).($r + 1);
-                    if (is_int($v) || is_float($v)) {
+                    if (is_array($v)) {
+                        $xml .= '<c r="'.$ref.'"><f>'.self::esc($v['f']).'</f><v>'.(int) $v['v'].'</v></c>';
+                    } elseif (is_int($v) || is_float($v)) {
                         $xml .= '<c r="'.$ref.'"><v>'.(is_float($v) ? round($v) : $v).'</v></c>';
                     } elseif ($v !== null && $v !== '') {
                         $xml .= '<c r="'.$ref.'" t="inlineStr"><is><t xml:space="preserve">'.self::esc((string) $v).'</t></is></c>';
@@ -64,8 +67,10 @@ class SimpleXlsx
                 }
                 $xml .= '</row>';
             }
+            $m = $merges[$name] ?? [];
+            $mergeXml = $m ? '<mergeCells count="'.count($m).'">'.implode('', array_map(fn ($r) => '<mergeCell ref="'.$r.'"/>', $m)).'</mergeCells>' : '';
             $zip->addFromString('xl/worksheets/sheet'.($i + 1).'.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-                .'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'.$cols.'<sheetData>'.$xml.'</sheetData></worksheet>');
+                .'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'.$cols.'<sheetData>'.$xml.'</sheetData>'.$mergeXml.'</worksheet>');
         }
         $zip->close();
         $bin = (string) file_get_contents($tmp);

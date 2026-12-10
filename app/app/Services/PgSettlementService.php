@@ -319,9 +319,11 @@ class PgSettlementService
      *  시작 = 정산완료 주문의 마지막 주문일 + 1 (이전 정산 없으면 첫 주문일과 PG 첫 승인일 중 빠른 날), 부분정산 시작일이 있으면 그 날
      *  끝 = 이번 묶음(정산예정일이 지난 대상 주문) 마지막 주문일
      *
+     *  $continue = 정산 기간별 줄: 주문은 $start~$end 로 좁히되 시작일은 지난 정산 다음 날부터 잇는다 (원본 s_date='')
+     *
      * @return array{0:string,1:string} 주문이 없으면 ['', '']
      */
-    public function pendingWindow(Vendor $vendor, ?string $start = null, ?string $end = null): array
+    public function pendingWindow(Vendor $vendor, ?string $start = null, ?string $end = null, bool $continue = false): array
     {
         $storeIds = $vendor->stores()->pluck('id');
         $waiting = self::whereDue(Order::whereIn('store_id', $storeIds)->where('status', OrderStatus::PickedUp->value)->whereNull('settlement_id'))
@@ -335,7 +337,7 @@ class PgSettlementService
         $prev = Order::whereIn('store_id', $storeIds)->where('status', OrderStatus::Settled->value)->max('created_at');
         $from = $prev ? Carbon::parse($prev)->addDay()->toDateString()
             : $this->firstPgDay($vendor, Carbon::parse((clone $waiting)->min('created_at'))->toDateString());
-        if ($start && self::isYmd($start)) {
+        if (! $continue && $start && self::isYmd($start)) {
             $from = $start;
         }
 

@@ -180,7 +180,7 @@ class CardSettlementTest extends TestCase
         $this->pg('2026-11-12', 7000, true, '', '', '2026-11-12 11:01:00');
         $this->pg('2026-11-12', 6000, true, '', '', '2026-11-12 12:31:00');
 
-        $b = app(SettlementReport::class)->build($this->vendor, '2026-11-01', '2026-11-13', 8.5);
+        $b = app(SettlementReport::class)->build($this->vendor, '2026-11-01', '2026-11-13', 8.5, '', true);   // [승인 없음 보기] 상태
         $r = $b['report'];
         $this->assertSame('도봉빵', $b['store']);   // 상호 끝 괄호 제거
         $P = fn ($rows) => SettlementReport::plain($rows);
@@ -212,9 +212,10 @@ class CardSettlementTest extends TestCase
         $this->assertSame(['1건', 3000], array_slice($chk[0], 1, 2));     // 승인 없는 카드 주문 = PREP-1
         $this->assertSame(['3줄', 5000], array_slice($chk[1], 1, 2));     // POS에 없는 카드 결제 = 09:00 5,000 + 1,500 승인·취소
         $this->assertSame(['3건', 19000], array_slice($chk[2], 1, 2));    // 하루 차이 1 · 나눠 1 · 합쳐 1
-        $this->assertStringContainsString('하루 차이 1건 · 나눠 결제 1건 · 합쳐 결제 1건', $chk[2][3]);
-        $this->assertSame(['1건', 3000], array_slice($chk[3], 1, 2));     // 다담다 − EIS = PREP-1 (환불 X-1 은 승인−취소 0원이라 빠짐)
-        $this->assertStringContainsString('2026-11-12 13:00 카드 3,000원 (아직 수령완료 전)', $chk[3][3]);
+        $this->assertStringContainsString('하루 차이 1건 · 이틀 차이 0건 · 나눠 결제 1건 · 합쳐 결제 1건', $chk[2][3]);
+        $this->assertSame(['0건', 0], array_slice($chk[3], 1, 2));        // 현금 입력 → 카드 승인 연결 없음
+        $this->assertSame(['1건', 3000], array_slice($chk[4], 1, 2));     // 다담다 − EIS = PREP-1 (환불 X-1 은 승인−취소 0원이라 빠짐)
+        $this->assertStringContainsString('2026-11-12 13:00 카드 3,000원 (아직 수령완료 전)', $chk[4][3]);
 
         // 내역 표 (7칸)
         $this->assertSame(['결제일', '결제종류', '상태', "구매번호\n결제번호\n승인번호", '다담다결제 / EIS', '원샷 처리일', '페이레터 정산'], $P([$r['head']])[0]);
@@ -237,9 +238,24 @@ class CardSettlementTest extends TestCase
         $this->assertSame('2026-11-11 소계', $d11[5][0]);
         $this->assertNotContains('OUT-1', array_map(fn ($x) => strtok((string) $x[3], "\n"), $P($r['rows'])));
 
-        $this->actingAs($this->admin)->get(route('admin.settlements.report', ['vendor' => $this->vendor->id, 'from' => '2026-11-01', 'to' => '2026-11-13']))
+        $this->actingAs($this->admin)->get(route('admin.settlements.report', ['vendor' => $this->vendor->id, 'from' => '2026-11-01', 'to' => '2026-11-13', 'nopg' => 1]))
             ->assertOk()->assertSee('도봉빵 정산 보고서')->assertSeeInOrder(['종합 요약', '대사 결과', '결제·정산 내역', '표 읽는 법'])
-            ->assertSee('id="srNoBtn"', false)->assertSee('승인 없음 (현금·이체 추정)');
+            ->assertSee('id="srNoBtn"', false)->assertSee('승인 없음 (현금·이체 추정)')->assertSee('승인 없음 빼기');
+
+        // 원본 e7a843d2: 기본은 "승인 없음" 줄을 뺀다 — 내역·요약 다담다결제에서 빠지고, 정산금은 그대로
+        $h = app(SettlementReport::class)->build($this->vendor, '2026-11-01', '2026-11-13', 8.5)['report'];
+        $hs = array_column($P($h['sm']), null, 0);
+        $this->assertSame(['카드 승인', 8, 34000, 10000, 24000, 40500], $hs['카드 승인']);
+        $this->assertSame(['합계', 14, 54000, 12000, 42000, 51000], $hs['합계']);
+        $this->assertSame($r['pay'], $h['pay']);
+        $this->assertNotContains('PREP-1', array_map(fn ($x) => strtok((string) $x[3], "\n"), $P($h['rows'])));
+        $hc = $P($h['chk']);
+        $this->assertSame(['1건', 3000], array_slice($hc[0], 1, 2));                                  // 뺀 건수·금액은 대사 결과에 남는다
+        $this->assertStringContainsString('다담다결제 금액에서 뺐습니다', $hc[0][3]);
+        $this->assertStringContainsString('차이 없음', $hc[4][3]);                                   // 수령 전이라 EIS 에도 없던 주문
+        $this->assertNotContains('승인 없음 (현금·이체 추정)', array_column($h['help'], 0));
+        $this->get(route('admin.settlements.report', ['vendor' => $this->vendor->id, 'from' => '2026-11-01', 'to' => '2026-11-13']))
+            ->assertOk()->assertSee('승인 없음 보기')->assertDontSee('승인 없음 (현금·이체 추정)');
         $res = $this->get(route('admin.settlements.report.export', ['vendor' => $this->vendor->id, 'from' => '2026-11-01', 'to' => '2026-11-13']))->assertOk();
         $this->assertStringContainsString('spreadsheetml', $res->headers->get('Content-Type'));
         $tmp = tempnam(sys_get_temp_dir(), 'x');
@@ -300,7 +316,7 @@ class CardSettlementTest extends TestCase
         $this->assertSame('2026-11-17 00:00:00', PgSettlementService::dueCutoff()->toDateTimeString());
         $this->assertSame(['2026-11-15', '2026-11-16'], app(PgSettlementService::class)->pendingWindow($this->vendor));   // [보고서] 끝 = 대상 주문의 마지막 주문일
 
-        $this->actingAs($this->admin)->get(route('admin.settlements.index'))->assertOk()
+        $this->actingAs($this->admin)->get(route('admin.settlements.index', ['all' => 1]))->assertOk()
             ->assertSee('정산예정일이 아직 안 된 수령완료 주문')
             ->assertSee('<span class="num">7,000</span>원 (가장 빠른 정산예정일 <span class="num">2026-11-22</span>)', false)
             ->assertSee('주문일 2026-11-15 ~ 2026-11-16')->assertSee('17,000');
@@ -316,7 +332,7 @@ class CardSettlementTest extends TestCase
         $this->assertSame(17000, $s->gross_amount);
         $this->assertEqualsCanonicalizing(['WAIT-1', 'WAIT-2'], Order::where('status', 5)->pluck('order_no')->all());   // 정산예정일 전 주문은 그대로
 
-        $this->get(route('admin.settlements.index'))->assertOk()
+        $this->get(route('admin.settlements.index', ['all' => 1]))->assertOk()
             ->assertSee('업체에게 정산할 내역이 없어요')->assertSee('정산예정일이 아직 안 된 수령완료 주문');   // 대상이 없어도 노란 상자
 
         // 설정을 바꾸면 그 기준으로 (0일 = 수령완료 즉시 대상)
@@ -373,7 +389,7 @@ class CardSettlementTest extends TestCase
         \App\Models\Setting::put(['settle_due_days' => 5]);                       // 대상 주문일 11-06~11-16 (원본 5일 기준 확인값)
         $this->order('A-1', 263080, 'pos_card', '2026-11-06 10:00:00');
         $this->order('A-2', 1000, 'pos_card', '2026-11-16 10:00:00');
-        $this->actingAs($this->admin)->get(route('admin.settlements.index'))->assertOk()
+        $this->actingAs($this->admin)->get(route('admin.settlements.index', ['all' => 1]))->assertOk()
             ->assertSee('2026-11-12 이후 카드 결제가 덜 반영됐을 수 있음 → [보고서]로 대사');
 
         // 12-01 에 다시 조회하면 모두 확정
@@ -408,7 +424,7 @@ class CardSettlementTest extends TestCase
     public function test_settlement_exports_and_loads_require_super_admin(): void
     {
         $vendorUser = User::factory()->create(['role' => 'vendor', 'vendor_id' => $this->vendor->id]);
-        $gets = [route('admin.settlements.index'), route('admin.settlements.oneshot.export'), route('admin.settlements.report', ['vendor' => $this->vendor->id]),
+        $gets = [route('admin.settlements.index'), route('admin.settlements.tax48'), route('admin.settlements.tax48.export'), route('admin.settlements.tax48.hometax'), route('admin.settlements.oneshot.export'), route('admin.settlements.report', ['vendor' => $this->vendor->id]),
             route('admin.settlements.report.export', ['vendor' => $this->vendor->id])];
 
         foreach ($gets as $u) {
@@ -426,5 +442,262 @@ class CardSettlementTest extends TestCase
         $this->postJson(route('admin.settlements.pg-load'), ['vendor_id' => $this->vendor->id, 'date' => '2026-11-12'])->assertForbidden();
         $this->deleteJson(route('admin.settlements.pg-load.destroy', [$this->vendor, 1]))->assertForbidden();
         $this->assertSame(0, Settlement::count());
+    }
+
+    /** 원본 2026-11-26·12-03: 기간 없이 열면 첫 정산분(지난 정산 다음 날 ~ 11-20) 한 줄 + 토~금 한 주에 한 줄, 가장 오래된 줄만 정산 */
+    public function test_oneshot_weekly_rows(): void
+    {
+        $svc = app(\App\Services\SettlementService::class);
+        $this->assertSame('2026-11-20', $svc::weeklyCutoff(\Illuminate\Support\Carbon::parse('2026-11-30')));
+        $this->assertSame('2026-11-27', $svc::weeklyCutoff(\Illuminate\Support\Carbon::parse('2026-12-07')));
+        $this->assertSame('2026-11-27', $svc::weeklyCutoff(\Illuminate\Support\Carbon::parse('2026-12-13')));   // 일요일도 그 주
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-14 09:00:00'));                                // → 12-04(금)까지
+
+        $this->order('DONE', 1000, 'pos_card', '2026-11-05 10:00:00', 6);
+        $this->order('OLD', 1500, 'pos_card', '2026-11-03 10:00:00');          // 지난 정산보다 오래됨 → 따로 알림
+        $this->order('F1', 2000, 'pos_card', '2026-11-06 00:00:00');
+        $this->order('F2', 3000, 'pos_card', '2026-11-20 23:59:59');           // 금요일 밤 = 첫 정산분
+        $this->order('W1', 4000, 'pos_card', '2026-11-21 00:00:00');           // 토요일 = 다음 줄
+        $this->order('W2', 5000, 'pos_card', '2026-11-27 12:00:00');
+        $this->order('W3', 6000, 'pos_card', '2026-12-04 12:00:00');
+        $this->order('LATER', 7000, 'pos_card', '2026-12-05 00:00:00');        // 아직 정산일 전
+        $this->pg('2026-11-10', 2000);
+        $this->pg('2026-11-24', 4000);
+
+        ['rows' => $rows, 'old' => $old] = $svc->pendingByWeek();
+        $this->assertSame([['2026-11-06', '2026-11-20', 5000, true], ['2026-11-21', '2026-11-27', 9000, false], ['2026-11-28', '2026-12-04', 6000, false]],
+            $rows->map(fn ($r) => [$r['start'], $r['end'], $r['gross'], $r['is_first']])->all());
+        $this->assertSame([1500, '2026-11-05'], [$old[0]['gross'], $old[0]['before']]);
+
+        // 카드 승인일 기간은 줄끼리 이어진다 (겹침·빈틈 없음)
+        $html = $this->actingAs($this->admin)->get(route('admin.settlements.index'))->assertOk()
+            ->assertSee('지난 정산보다 오래된 미정산 주문')->assertSee('앞 기간을')
+            ->assertSee('국세청 신고자료')->getContent();
+        $this->assertSame(1, substr_count($html, '>정산완료</button>'));
+        foreach (['2026-11-06 ~ 2026-11-20', '2026-11-21 ~ 2026-11-27', '2026-11-28 ~ 2026-12-04'] as $w) {
+            $this->assertStringContainsString('승인일 <span class="num">'.$w, $html);
+        }
+        $this->get(route('admin.settlements.index', ['all' => 1]))->assertOk()->assertSee('누적 전체를 한 줄로');
+        $this->get(route('admin.settlements.index', ['e_date' => '2026-11-05', 'vendor' => $this->vendor->id]))->assertOk()->assertSee('1,500');
+        $this->assertSame(0, $svc->pendingByVendor(null, null, 99999)->count());
+
+        // 줄의 기간을 그대로 싣고 정산 → 그 기간 주문만. 남은 줄의 시작은 그대로 이어진다
+        $this->post(route('admin.settlements.oneshot', $this->vendor), ['s_date' => '2026-11-06', 'e_date' => '2026-11-20'])->assertRedirect();
+        $this->assertEqualsCanonicalizing(['OLD', 'W1', 'W2', 'W3', 'LATER'], Order::where('status', 5)->pluck('order_no')->all());
+        $next = $svc->pendingByWeek();
+        $this->assertSame(['2026-11-21', '2026-11-27', true], [$next['rows'][0]['start'], $next['rows'][0]['end'], $next['rows'][0]['is_first']]);
+    }
+
+    /** 정산 이력이 없는 업체: 시작일 없이 11-20 까지 전부 한 줄, 화면에는 첫 카드 승인일부터 */
+    public function test_weekly_first_bundle_without_history(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-03 09:00:00'));
+        $this->order('A', 2000, 'pos_card', '2026-10-10 10:00:00');
+        $this->order('B', 3000, 'pos_card', '2026-11-19 10:00:00');
+        $this->pg('2026-10-08', 2000);
+        $r = app(\App\Services\SettlementService::class)->pendingByWeek()['rows'];
+        $this->assertSame([[null, '2026-11-20', 5000]], $r->map(fn ($x) => [$x['start'], $x['end'], $x['gross']])->all());
+        $this->actingAs($this->admin)->get(route('admin.settlements.index'))->assertOk()->assertSee('2026-10-08 ~ 2026-11-20');
+    }
+
+    /** 원본 e7a843d2: 현금·계좌이체로 입력된 주문 ↔ 주문 없이 남은 카드 승인 (라~바), 승인 없는 카드 주문 ↔ 이틀 차이 (사), 승인 없음 빼기 */
+    public function test_report_links_cash_entered_orders_to_card_approvals(): void
+    {
+        $this->order('CA-1', 5000, 'pos_cash', '2026-11-10 16:30:00', 5);                     // (라) 같은 날 같은 금액, 가까운 시각
+        $this->order('CA-2', 3000, 'pos_cash', '2026-11-10 16:00:00', 5);                     // (마) 같은 날 현금 2건 합 = 승인 1건
+        $this->order('CA-3', 4000, 'pos_cash', '2026-11-10 16:05:00', 5);
+        $this->order('CA-4', 2500, 'pos_transfer', '2026-11-10 18:00:00', 5);                 // (바) 다음 날 같은 금액
+        $this->order('CA-5', 1200, 'pos_cash', '2026-11-10 19:00:00', 5);                     // 맞는 승인 없음 → 현금 그대로
+        $this->order('C2-1', 7700, 'pos_card', '2026-11-10 12:00:00', 5);                     // (사) 이틀 뒤 승인
+        $this->order('NP-1', 9900, 'pos_card', '2026-11-10 13:00:00', 5);                     // 승인 없음 (EIS 에는 있음)
+        $this->order('NP-2', 1100, 'pos_card', '2026-11-14 13:00:00', 5);                     // 그날 줄이 이것뿐 → 소계도 빠짐
+        $this->pg('2026-11-10', 5000, true, '', '', '2026-11-10 09:00:00');
+        $this->pg('2026-11-10', 5000, true, '', '', '2026-11-10 16:42:00');
+        $this->pg('2026-11-10', 7000, true, '', '', '2026-11-10 16:09:00');
+        $this->pg('2026-11-11', 2500, true, '', '', '2026-11-11 10:00:00');
+        $this->pg('2026-11-12', 7700, true, '', '', '2026-11-12 10:00:00');
+        $this->pg('2026-11-14', 300, true, '', '', '2026-11-14 10:00:00');                    // 11-14 소계는 페이레터 줄 때문에 남는다 → 다른 날로 확인
+
+        $P = fn ($rows) => SettlementReport::plain($rows);
+        $r = app(SettlementReport::class)->build($this->vendor, '2026-11-10', '2026-11-14', 8.5)['report'];
+        $rows = $P($r['rows']);
+        $row = fn ($no) => array_values(array_filter($rows, fn ($x) => strtok((string) $x[3], "\n") === $no))[0] ?? null;
+        $this->assertSame(['카드', '5,000 (현금 입력, 16:42 카드 결제)'], [$row('CA-1')[1], $row('CA-1')[6]]);
+        $this->assertSame(['카드', '7,000 (현금 입력 2건, 16:09 카드 결제)'], [$row('CA-2')[1], $row('CA-2')[6]]);
+        $this->assertSame('합쳐 결제 (16:00 줄에 포함)', $row('CA-3')[6]);
+        $this->assertSame(['카드', '2,500 (계좌이체 입력, 11-11 카드 결제)'], [$row('CA-4')[1], $row('CA-4')[6]]);
+        $this->assertSame(['현금', '-'], [$row('CA-5')[1], $row('CA-5')[6]]);
+        $this->assertSame('7,700 (11-12 결제)', $row('C2-1')[6]);
+        $this->assertNull($row('NP-1'));
+        $this->assertNull($row('NP-2'));
+        $pos = array_values(array_filter($rows, fn ($x) => $x[4] === 'POS에 없음'));
+        $this->assertSame([5000, 300], array_column($pos, 6));                                   // 09:00 5,000 승인만 주문 없이 남는다
+
+        $chk = $P($r['chk']);
+        $this->assertSame(['2건', 11000], array_slice($chk[0], 1, 2));                           // 승인 없음 NP-1·NP-2
+        $this->assertStringContainsString('이틀 차이 1건', $chk[2][3]);
+        $this->assertSame(['4건', 14500], array_slice($chk[3], 1, 2));                           // CA-1 + CA-2·3 + CA-4
+        $this->assertStringContainsString('카드 승인이 없어 내역에서 뺀 주문 2건 11,000원은 EIS 매출에만', $chk[4][3]);
+
+        $sm = array_column($P($r['sm']), null, 0);
+        $this->assertSame(['카드 승인', 7, 22200, 0, 22200, 27500], $sm['카드 승인']);         // 주문 5건(현금 입력 4 + C2-1) + POS에 없는 승인 2줄, 승인 없음 2건은 빠짐
+        $this->assertSame(['현금', 1, 1200, 0, 1200, '-'], $sm['현금']);
+        $this->assertSame(['EIS 매출 (수령완료·정산완료 주문)', 8, 34400, '', '', ''], $sm['EIS 매출 (수령완료·정산완료 주문)']);
+        $this->assertSame(27500, $r['card']);                                                     // 정산금 기준(페이레터 합계)은 그대로
+        $this->assertSame($r['pay'], app(SettlementReport::class)->build($this->vendor, '2026-11-10', '2026-11-14', 8.5, '', true)['report']['pay']);
+
+        // 11-13 에는 주문도 승인도 없고, 11-14 는 POS에 없는 300원 줄 때문에 소계가 남는다. 승인 없음 주문만 있는 날은 소계가 없다
+        $r2 = app(SettlementReport::class)->build($this->vendor, '2026-11-14', '2026-11-14', 8.5)['report'];
+        $this->assertSame(['2026-11-14 소계'], array_values(array_filter(array_column($P($r2['rows']), 0), fn ($v) => str_ends_with((string) $v, '소계'))));
+        DB::table('settle_pg_rows')->where('amount', 300)->delete();
+        $r3 = app(SettlementReport::class)->build($this->vendor, '2026-11-14', '2026-11-14', 8.5)['report'];
+        $this->assertSame([], $r3['rows']);
+    }
+
+    /** 원본 82cb204f: 국세청 신고자료(별지 제48호) — 막는 사유, 월별 집계, 엑셀 */
+    public function test_tax48_report(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-05 09:00:00'));
+        $tax = app(\App\Services\Tax48Report::class);
+        $this->order('C1', 1000, 'pos_card', '2026-10-02 10:00:00');
+        $this->pg('2026-09-30', 9999);                                         // 앞 분기
+        $this->pg('2026-10-02', 1000);
+        $this->pg('2026-10-03', 5000);
+        $this->pg('2026-10-03', -5000);                                        // 취소는 원 결제월에서 뺀다
+        $this->pg('2026-12-31', 7000);
+        $msgs = fn ($t) => implode(' | ', array_column($t['block'], 'msg'));
+
+        $t = $tax->build(2026, 4);
+        $this->assertFalse($t['ok']);
+        $this->assertStringContainsString('2026-10-01 부터 확정되지 않았어요', $msgs($t));
+        $this->assertStringContainsString('2027-01-10 이후에', $msgs($t));
+        $this->assertStringContainsString('대표자 성명이 없어요', $msgs($t));
+        $this->assertStringContainsString('둘 중 하나는', $msgs($t));
+        $this->assertStringContainsString('아직 끝나지 않은 분기', $msgs($tax->build(2027, 1)));
+        $this->actingAs($this->admin)->get(route('admin.settlements.tax48'))->assertOk()->assertSee('2026년 제4분기')->assertSee('아직 신고자료를 만들 수 없어요');
+        $this->get(route('admin.settlements.tax48.export'))->assertRedirect();  // 막힌 상태에서는 주소로 직접 열어도 안 내려준다
+
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-11 09:00:00'));
+        DB::table('settle_pg_loads')->insert(['vendor_id' => $this->vendor->id, 'label' => 'q', 'queried_from' => '2026-10-01', 'queried_to' => '2026-12-31', 'created_at' => '2027-01-11 08:00:00', 'updated_at' => now()]);
+        $this->vendor->update(['representative' => '홍길동', 'representative_birth' => '19800131', 'contact_phone' => '010-0000-0000']);
+        $t = $tax->build(2026, 4);
+        $this->assertTrue($t['ok'], $msgs($t));
+        // 원본 d0cc5e93: 건수는 결제·취소 각 1건 (10월 = 1000 승인 + 5000 승인 + 5000 취소 = 3건), 금액은 승인 − 취소
+        $this->assertSame([['202610', 3, 1000], ['202612', 1, 7000]], array_map(fn ($r) => [$r['ym'], $r['n'], $r['amt']], $t['rows']));
+        $this->assertSame([[$this->vendor->name, '202610', 'terminal', '', 2, 1, 1000], [$this->vendor->name, '202612', 'terminal', '', 1, 0, 7000]],   // 결제수단별 확인 표
+            array_map(fn ($m) => [$m['who'], $m['ym'], $m['kind'], $m['method'], $m['n_ok'], $m['n_cc'], $m['amt']], $t['methods']));
+        $this->assertSame(['', '19800131', '', '010-0000-0000'], [$t['rows'][0]['biz'], $t['rows'][0]['birth'], $t['rows'][0]['tel'], $t['rows'][0]['hp']]);
+        $this->assertCount(2, $t['warn']);                                     // 사업자번호 없음 · 송금 전 주문
+        $this->vendor->update(['business_no' => '1234567890']);
+        $this->assertSame('123-45-67890', $tax->build(2026, 4)['rows'][0]['biz']);
+
+        $this->get(route('admin.settlements.tax48'))->assertOk()->assertSee('신고자료를 만들 수 있어요')->assertSee('결제수단별 내역')->assertSee('(값 없음)');
+        $bin = $this->get(route('admin.settlements.tax48.export'))->assertOk()->getContent();
+        $sheets = $this->sheets($bin);
+        // 원본 34b345eb: 세무사 양식 파일에 값만 채운다 — 서식 번호·병합·작성방법은 양식 그대로, 파란 예시 줄은 지운다
+        $this->assertStringContainsString('<c r="D25" s="10"><f>SUM(D10:D24)</f><v>4</v></c><c r="E25" s="10"><f>SUM(E10:E24)</f><v>8000</v></c>', $sheets[0]);
+        $this->assertStringContainsString('<c r="B10" s="5" t="inlineStr"><is><t xml:space="preserve">202610</t>', $sheets[0]);
+        $this->assertStringContainsString('<c r="E11" s="9"><v>7000</v></c>', $sheets[0]);
+        $this->assertStringContainsString('<c r="A12" s="5"/>', $sheets[0]);       // 빈 줄도 테두리 서식은 남는다
+        $this->assertStringContainsString('<mergeCell ref="F8:M8"/>', $sheets[0]);
+        $this->assertStringContainsString('2026년 제4분기', $sheets[0]);
+        $this->assertStringContainsString('합계 행은 편의상', $sheets[0]);
+        $this->assertStringNotContainsString('seller01', $sheets[0]);                // 양식의 예시 줄
+        $this->assertStringNotContainsString('15400000', $sheets[0]);
+        $this->assertSame(1, substr_count($sheets[0], '<row r="10"'));
+
+        // 원본 bc3e66e3: 홈택스 제출용 엑셀 — 1행 제목, A열 RD, 24열, 판매자·월·구분코드별 한 줄
+        $home = route('admin.settlements.tax48.hometax', ['y' => 2026, 'q' => 4]);
+        $res = $this->get($home)->assertOk();
+        $biz = preg_replace('/\D/', '', \App\Models\Setting::site()['company_reg_no']);
+        $this->assertStringContainsString("A_{$biz}_20264_1.xlsx", $res->headers->get('Content-Disposition'));
+        $x = $this->sheets($res->getContent())[0];
+        $this->assertStringContainsString('<t xml:space="preserve">레코드 구분</t>', $x);
+        $this->assertSame(3, substr_count($x, '<row '));                                         // 제목 + 10월 + 12월
+        $this->assertMatchesRegularExpression('/<c r="A2" t="inlineStr"><is><t xml:space="preserve">RD<\/t>.*<c r="F2"><v>1234567890<\/v><\/c>.*<c r="J2"><v>202610<\/v><\/c>.*<c r="L2"><v>3<\/v><\/c>.*<c r="R2"><v>1000<\/v><\/c>.*<c r="X2" t="inlineStr"><is><t xml:space="preserve">C<\/t>/s', $x);
+        $this->assertStringNotContainsString('<c r="G2"', $x);                                 // 사업자번호가 있으면 주민번호 칸은 공란
+
+        $this->pg('2026-11-05', 2000, false);                                                    // 온라인 결제, 결제수단 값 없음 → 사람이 골라야
+        $this->get($home)->assertRedirect()->assertSessionHasErrors('hometax');
+        $this->get(route('admin.settlements.tax48', ['y' => 2026, 'q' => 4]))->assertSee('홈택스 제출용 엑셀 내려받기')->assertSee('name="code[online|]"', false);
+        $x = $this->sheets($this->get($home.'&code[online|]=T')->assertOk()->getContent())[0];
+        $this->assertSame(4, substr_count($x, '<row '));
+        $this->assertMatchesRegularExpression('/<c r="J3"><v>202611<\/v><\/c>.*<c r="X3" t="inlineStr"><is><t xml:space="preserve">T<\/t>/s', $x);
+        $this->assertSame(['C', 'T', ''], [\App\Services\Tax48Report::defCode('online', 'NaverPayCard'), \App\Services\Tax48Report::defCode('online', 'kakaopay'), \App\Services\Tax48Report::defCode('online', 'banktransfer')]);
+
+        // 16번째 줄부터 (을)
+        $t['rows'] = array_map(fn ($i) => ['seq' => $i, 'n' => 1, 'amt' => 10] + $t['rows'][0], range(1, 31));
+        $sheets = $this->sheets($tax->xlsx($t));
+        $this->assertStringContainsString('<c r="A24" s="5"><v>15</v></c>', $sheets[0]);
+        $this->assertStringContainsString('<c r="A9" s="5"><v>16</v></c>', $sheets[1]);
+        $this->assertStringContainsString('<c r="E25" s="10"><f>SUM(E9:E24)</f><v>160</v></c>', $sheets[1]);   // 14줄을 넘으면 합계가 내려간다
+        $this->assertStringContainsString('<mergeCell ref="A25:C25"/>', $sheets[1]);                 // 합계·작성방법 병합도 같이 내려간다
+        $this->assertStringContainsString('<mergeCell ref="A29:M29"/>', $sheets[1]);
+        $this->assertStringContainsString('<dimension ref="A1:M29"/>', $sheets[1]);
+        $this->assertSame(1, substr_count($sheets[1], '<row r="25"'));
+    }
+
+    /** 원본 2bc3f38f: 정산 보고서 메일 — 본문 보고서 + 엑셀 첨부, 주소 검사, 발송 기록, 운영사만 */
+    public function test_report_mail(): void
+    {
+        config(['mail.default' => 'array', 'mail.from.address' => 'admin@site.test']);
+        $this->vendor->update(['contact_email' => 'owner@shop.test']);
+        $this->order('C1', 5000, 'pos_card', '2026-11-10 10:00:00');
+        $this->pg('2026-11-10', 5000, true, '', '', '2026-11-10 10:00:10');
+        $url = route('admin.settlements.report.mail');
+        $data = ['vendor' => $this->vendor->id, 'rate' => 8.5, 'from' => '2026-11-01', 'to' => '2026-11-15', 'mail_to' => 'a@x.test, b@x.test', 'subject' => "보고서\r\nBcc: z@x.test", 'memo' => '<b>안녕</b>'];
+        $this->post($url, $data)->assertRedirect(route('login'));
+        $this->actingAs(User::factory()->create(['role' => 'vendor', 'vendor_id' => $this->vendor->id]))->post($url, $data)->assertForbidden();
+
+        $this->actingAs($this->admin);
+        $this->get(route('admin.settlements.report', ['vendor' => $this->vendor->id, 'from' => '2026-11-01', 'to' => '2026-11-15']))->assertOk()->assertSee('owner@shop.test')->assertSee('메일 발송');
+        foreach ([['mail_to' => ''], ['mail_to' => 'nope'], ['mail_to' => 'a@x.test,b@x.test,c@x.test,d@x.test,e@x.test,f@x.test'], ['subject' => ' '], ['from' => '']] as $bad) {
+            $this->post($url, $bad + $data)->assertSessionHasErrors('mail');
+        }
+        config(['mail.default' => 'log']);
+        $this->post($url, $data)->assertSessionHasErrors('mail');                // 기록만 하는 설정이면 보냈다고 하지 않는다
+        config(['mail.default' => 'array']);
+        $box = fn () => app('mailer')->getSymfonyTransport()->messages();
+        $this->assertCount(0, $box());
+
+        $this->post($url, $data)->assertSessionHasNoErrors()->assertSessionHas('status');
+        $this->assertCount(2, $box());
+        $m = $box()[0]->getOriginalMessage();
+        $this->assertSame(['a@x.test'], array_map(fn ($a) => $a->getAddress(), $m->getTo()));
+        $this->assertSame('보고서 Bcc: z@x.test', $m->getSubject());
+        $this->assertSame('admin@site.test', $m->getFrom()[0]->getAddress());
+        $body = html_entity_decode($m->getHtmlBody());
+        $this->assertStringContainsString('도봉빵 정산 보고서', $body);
+        $this->assertStringContainsString('결제·정산 내역', $body);
+        $this->assertStringContainsString('&lt;b&gt;', $m->getHtmlBody());          // 전할 말의 태그는 글자로
+        $this->assertMatchesRegularExpression('/<th style="[^"]*#f3f4f6/', $m->getHtmlBody());
+        $this->assertSame('정산보고서_도봉빵_2026-11-01_2026-11-15.xlsx', $m->getAttachments()[0]->getFilename());
+        $this->assertSame('PK', substr($m->getAttachments()[0]->getBody(), 0, 2));
+        $log = DB::table('settle_mail_logs')->get();
+        $this->assertCount(1, $log);
+        $this->assertSame(['a@x.test, b@x.test', 1], [$log[0]->mail_to, (int) $log[0]->ok]);
+        $this->get(route('admin.settlements.report', ['vendor' => $this->vendor->id]))->assertOk()->assertSee('최근 발송');
+
+        // 보내다 오류가 나면 실패로 기록하고 알린다
+        \Illuminate\Support\Facades\Mail::shouldReceive('html')->andThrow(new \RuntimeException('smtp down'));
+        $this->post($url, $data)->assertSessionHasErrors('mail');
+        $this->assertSame(0, (int) DB::table('settle_mail_logs')->orderByDesc('id')->value('ok'));
+    }
+
+    private function sheets(string $bin): array
+    {
+        $f = tempnam(sys_get_temp_dir(), 'x');
+        file_put_contents($f, $bin);
+        $z = new \ZipArchive;
+        $z->open($f);
+        $out = [$z->getFromName('xl/worksheets/sheet1.xml'), $z->getFromName('xl/worksheets/sheet2.xml')];
+        $z->close();
+        unlink($f);
+        $this->assertNotFalse($out[0]);
+        foreach (array_filter($out) as $x) {   // 홈택스 제출용은 시트 1개
+            $this->assertNotFalse(simplexml_load_string($x));
+        }
+
+        return $out;
     }
 }

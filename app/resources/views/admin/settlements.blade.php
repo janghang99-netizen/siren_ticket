@@ -3,6 +3,7 @@
 @section('eyebrow', '입점업체')
 
 @section('actions')
+    <a href="{{ route('admin.settlements.tax48') }}" class="btn-ghost !py-2.5 text-sm">국세청 신고자료 (별지48호)</a>
     <a href="{{ route('admin.settlements.report') }}" class="btn-ghost !py-2.5 text-sm">판매자 정산 보고서</a>
 @endsection
 
@@ -43,12 +44,37 @@
             <form method="GET" class="flex flex-wrap items-end gap-2">
                 <div><label class="label" for="s_date">주문일 시작 (부분정산)</label><input id="s_date" type="date" name="s_date" value="{{ $sDate }}" class="field num !py-2"></div>
                 <div><label class="label" for="e_date">끝</label><input id="e_date" type="date" name="e_date" value="{{ $eDate }}" class="field num !py-2"></div>
+                @if ($vendorId)<input type="hidden" name="vendor" value="{{ $vendorId }}">@endif
                 <button class="btn-ghost !py-2.5 text-sm">주문건 검색</button>
                 @if ($pending->isNotEmpty())
-                    <a href="{{ route('admin.settlements.oneshot.export', array_filter(['s_date' => $sDate, 'e_date' => $eDate])) }}" class="btn-ghost !py-2.5 text-sm">엑셀 다운로드</a>
+                    <a href="{{ route('admin.settlements.oneshot.export', array_filter(['s_date' => $sDate, 'e_date' => $weekly ? $cutoff : $eDate, 'vendor' => $vendorId])) }}" class="btn-ghost !py-2.5 text-sm">엑셀 다운로드</a>
                 @endif
             </form>
         </div>
+
+        <div class="mb-3 rounded-2xl bg-white px-4 py-3 text-xs leading-6 ring-1 ring-ink/5">
+            @if ($all)
+                <b class="text-signal">누적 전체를 한 줄로 보고 있어요. 여기서 [정산완료]를 누르면 최근 주문까지 모두 정산완료돼요.</b>
+                <a class="row-link" href="{{ route('admin.settlements.index') }}">정산 기간별로 보기</a>
+            @elseif ($weekly)
+                지금 목록: <b>정산 기간(토~금)별 한 줄</b> (첫 정산분은 <span class="num">{{ \App\Services\SettlementService::FIRST_BUNDLE_END }}</span>까지 한 줄) · <span class="num">{{ $cutoff }}</span>(금)까지 주문한 건만. 그 뒤 주문은 다음 주 월요일부터 올라와요.<br>
+                <a class="row-link" href="{{ route('admin.settlements.index', ['e_date' => $cutoff]) }}">밀린 기간 합쳐서 한 줄로</a> · <a class="row-link" href="{{ route('admin.settlements.index', ['all' => 1]) }}">누적 전체 보기</a>
+            @else
+                직접 고른 기간을 한 줄로 합쳐 보고 있어요. <a class="row-link" href="{{ route('admin.settlements.index') }}">정산 기간별로 보기</a>
+            @endif
+            @if ($vendorId)<br>업체 하나만 보고 있어요. <a class="row-link" href="{{ route('admin.settlements.index') }}">전체 업체 보기</a>@endif
+        </div>
+
+        @if ($old->isNotEmpty())
+            <div class="mb-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs leading-6 text-ink">
+                <b>지난 정산보다 오래된 미정산 주문</b> — 아래 줄에 넣지 않았어요. 줄의 [정산완료]를 눌러도 이 주문은 정산완료되지 않아요.<br>
+                @foreach ($old as $o)
+                    · {{ $o['vendor']->name }} : <span class="num">{{ number_format($o['count']) }}</span>건 · <span class="num">{{ number_format($o['gross']) }}</span>원 (주문일 <span class="num">{{ $o['first'] }} ~ {{ $o['last'] }}</span>)
+                    <a class="row-link" href="{{ route('admin.settlements.index', ['e_date' => $o['before'], 'vendor' => $o['vendor']->id]) }}">따로 보기</a><br>
+                @endforeach
+                <span class="text-mist">지난 정산의 마지막 주문일보다 앞선 주문인데 아직 수령완료로 남은 것이에요. 확인한 뒤 따로 정산하세요.</span>
+            </div>
+        @endif
 
         @if ($notDue->isNotEmpty())
             {{-- 정산예정일이 아직 안 된 수령완료 주문 (원본 sp_notdue_html) — 대상이 없어도 보여 준다 --}}
@@ -68,7 +94,7 @@
                 $tot = ['gross' => 0, 'payout' => 0, 'fee' => 0, 'sup' => 0, 'vat' => 0, 'mileage' => 0];
             @endphp
             <div class="overflow-x-auto rounded-3xl bg-white ring-1 ring-ink/5">
-                <table class="w-full min-w-[1080px] text-sm">
+                <table class="w-full min-w-[1280px] text-sm">
                     <thead class="border-b border-ink/5 text-left text-xs text-mist">
                         <tr>
                             <th class="px-5 py-3 font-semibold">업체</th>
@@ -79,7 +105,7 @@
                             <th class="px-3 py-3 text-right font-semibold">정산금액</th>
                             <th class="px-3 py-3 text-right font-semibold">발행할 세금계산서<br><span class="font-normal">(수수료 기준 · 회사→업체)</span></th>
                             <th class="px-3 py-3 text-right font-semibold">건수</th>
-                            <th class="px-5 py-3 font-semibold"></th>
+                            <th class="px-5 py-3 font-semibold">정산 근거 / 정산완료</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-ink/5">
@@ -96,6 +122,7 @@
                             <tr class="align-top">
                                 <td class="px-5 py-3">
                                     <a href="{{ route('admin.vendors.show', $v) }}" class="font-semibold underline-offset-4 hover:underline">{{ $v->name }}</a>
+                                    @if ($weekly)<p class="num mt-1 text-xs">정산 기간 <b>{{ $r['label_from'] }} ~ {{ $r['end'] }}</b></p>@endif
                                     <p class="num mt-1 text-xs text-mist">주문일 {{ $r['first'] }} ~ {{ $r['last'] }}</p>
                                 </td>
                                 <td class="px-3 py-3 text-xs">{{ $v->bank_name ?: '-' }}<br><span class="num">{{ $v->bank_account }}</span><br>{{ $v->account_holder }}</td>
@@ -107,18 +134,25 @@
                                 <td class="num px-3 py-3 text-right">{{ number_format($sup + $vat) }}</td>
                                 <td class="num px-3 py-3 text-right">
                                     <b class="text-base">{{ number_format($payout) }}</b>
-                                    @include('admin.partials.card-note', ['c' => $c, 'vendor' => $v, 'old' => $r['payout'], 'src' => 'pending'])
                                 </td>
                                 <td class="num px-3 py-3 text-right text-xs leading-6">공급가액 <b>{{ number_format($sup) }}</b><br>부가세 <b>{{ number_format($vat) }}</b><br>합계 <b>{{ number_format($sup + $vat) }}</b></td>
                                 <td class="num px-3 py-3 text-right">{{ number_format($r['count']) }}</td>
                                 <td class="px-5 py-3">
-                                    <form method="POST" action="{{ route('admin.settlements.oneshot', $v) }}"
-                                          data-msg="{{ ($sDate || $eDate ? '['.($sDate ?: '처음').' ~ '.($eDate ?: '오늘').'] 주문건에 대해서'."\n" : '').$v->name."에 정산(송금)을 해 주셨나요?\n정산서를 만들고 주문을 정산완료로 바꿉니다." }}"
+                                    @php($period = $weekly ? [$r['label_from'], $r['end']] : [$sDate ?: '처음', $eDate ?: '오늘'])
+                                    <div class="flex items-center justify-between gap-4">
+                                    <div class="min-w-[230px]">@include('admin.partials.card-note', ['c' => $c, 'vendor' => $v, 'old' => $r['payout'], 'src' => 'pending', 'wide' => true])</div>
+                                    @if ($r['is_first'])
+                                    <form method="POST" class="shrink-0" action="{{ route('admin.settlements.oneshot', $v) }}"
+                                          data-msg="{{ ($all ? '[기간 없음 · 누적 전체]' : '['.$period[0].' ~ '.$period[1].']')." 주문건에 대해서\n".$v->name."에 정산(송금)을 해 주셨나요?\n정산서를 만들고 주문을 정산완료로 바꿉니다." }}"
                                           onsubmit="return confirm(this.dataset.msg)">
                                         @csrf
-                                        <input type="hidden" name="s_date" value="{{ $sDate }}"><input type="hidden" name="e_date" value="{{ $eDate }}">
+                                        <input type="hidden" name="s_date" value="{{ $r['start'] }}"><input type="hidden" name="e_date" value="{{ $r['end'] }}">
                                         <button class="btn-ink !px-4 !py-2 text-sm">정산완료</button>
                                     </form>
+                                    @else
+                                        <span class="shrink-0 text-center text-xs text-mist">앞 기간을<br>먼저 정산</span>
+                                    @endif
+                                    </div>
                                 </td>
                             </tr>
                         @endforeach

@@ -129,17 +129,42 @@
         <form method="GET" class="flex flex-wrap items-end gap-2 rounded-3xl bg-white p-4 ring-1 ring-ink/5">
             <input type="hidden" name="vendor" value="{{ $vendor->id }}"><input type="hidden" name="rate" value="{{ $rate }}">
             @if ($src)<input type="hidden" name="src" value="{{ $src }}">@endif
+            @if ($nopg)<input type="hidden" name="nopg" value="1">@endif
             <div><label class="label" for="from">승인일</label><input id="from" type="date" name="from" value="{{ $report['S'] }}" class="field num !py-2"></div>
             <div><label class="label" for="to">~</label><input id="to" type="date" name="to" value="{{ $report['E'] }}" class="field num !py-2"></div>
             <button class="btn-ink !py-2.5 text-sm">기간 적용</button>
             <a class="btn-ghost !py-2.5 text-sm" href="{{ route('admin.settlements.report', ['vendor' => $vendor->id, 'rate' => $rate]) }}">전체 기간</a>
             @if ($r)
                 <button type="button" class="btn-ghost !py-2.5 text-sm" onclick="window.print()">보고서 인쇄</button>
-                <a class="btn-ghost !py-2.5 text-sm" href="{{ route('admin.settlements.report.export', ['vendor' => $vendor->id, 'rate' => $rate, 'from' => $report['S'], 'to' => $report['E'], 'src' => $src]) }}">엑셀 다운로드</a>
+                <a class="btn-ghost !py-2.5 text-sm" href="{{ route('admin.settlements.report.export', ['vendor' => $vendor->id, 'rate' => $rate, 'from' => $report['S'], 'to' => $report['E'], 'src' => $src, 'nopg' => $nopg ? 1 : null]) }}">엑셀 다운로드</a>
                 <button type="button" class="btn-ghost !py-2.5 text-sm" id="srNoBtn">번호 닫기</button>
+                {{-- 카드로 입력됐지만 카드 승인이 없는 주문 줄 — 기본은 뺀다(화면·인쇄·엑셀·메일 모두 같은 상태로, 원본 e7a843d2) --}}
+                <a class="btn-ghost !py-2.5 text-sm" id="srNoPgBtn" href="{{ request()->fullUrlWithQuery(['nopg' => $nopg ? null : 1]) }}">{{ $nopg ? '승인 없음 빼기' : '승인 없음 보기' }}</a>
+                <button type="button" class="btn-ink !py-2.5 text-sm" id="srMail">메일 발송</button>
             @endif
             <span class="text-xs text-mist">저장된 승인일: <span class="num">{{ $report['min'] ?: '-' }} ~ {{ $report['max'] ?: '-' }}</span> ({{ number_format($report['rows']) }}줄)</span>
         </form>
+
+        @if ($r)
+        {{-- 보고서 메일 발송: 지금 기간의 보고서가 본문, 같은 엑셀이 첨부 (원본 2bc3f38f) --}}
+        <form method="POST" id="srMailBox" action="{{ route('admin.settlements.report.mail') }}" class="space-y-3 rounded-3xl bg-white p-5 text-sm ring-1 ring-ink/5" @if (! $errors->has('mail')) hidden @endif>
+            @csrf
+            @foreach (['vendor' => $vendor->id, 'rate' => $rate, 'from' => $report['S'], 'to' => $report['E'], 'src' => $src, 'nopg' => $nopg ? 1 : 0] as $k => $val)<input type="hidden" name="{{ $k }}" value="{{ $val }}">@endforeach
+            <input type="hidden" name="hide_no" value="0">
+            <p><b>보고서 메일 발송</b> <span class="text-xs text-mist">— 지금 화면 기간의 보고서가 본문으로, 같은 엑셀이 첨부로 나가요. 보내는 사람: {{ $site['brand_name'] }} &lt;{{ config('mail.from.address') }}&gt;</span></p>
+            @unless ($mailReady)<p class="text-signal">메일 보내기 설정이 없어 지금은 보낼 수 없어요 (서버 .env 의 MAIL_*).</p>@endunless
+            @error('mail')<p class="font-bold text-signal" role="alert">{{ $message }}</p>@enderror
+            <div><label class="label" for="mail_to">받는 사람 (여러 명은 쉼표로, 5명까지)</label><input id="mail_to" name="mail_to" class="field" value="{{ old('mail_to', $vendor->contact_email) }}" required></div>
+            <div><label class="label" for="mail_subject">제목</label><input id="mail_subject" name="subject" maxlength="150" class="field" value="{{ old('subject', '['.$site['brand_name'].'] '.$report['store'].' 정산 보고서 '.$report['S'].' ~ '.$report['E']) }}" required></div>
+            <div><label class="label" for="mail_memo">전할 말 (본문 맨 위, 비워도 돼요)</label><textarea id="mail_memo" name="memo" rows="3" maxlength="5000" class="field">{{ old('memo') }}</textarea></div>
+            <div class="flex gap-2"><button class="btn-ink !py-2.5 text-sm" @disabled(! $mailReady)>보내기</button><button type="button" class="btn-ghost !py-2.5 text-sm" id="srMailClose">닫기</button></div>
+            @if ($mailLogs->isNotEmpty())
+                <div class="text-xs leading-6 text-mist">최근 발송<br>
+                    @foreach ($mailLogs as $l)· <span class="num">{{ substr($l->created_at, 0, 16) }}</span> · {{ $l->mail_to }} · 기간 <span class="num">{{ substr($l->period_from, 0, 10) }} ~ {{ substr($l->period_to, 0, 10) }}</span>@unless ($l->ok) · <span class="text-signal">발송 실패</span>@endunless<br>@endforeach
+                </div>
+            @endif
+        </form>
+        @endif
 
         {{-- 보고서 = 종합 요약 → 대사 결과 → 결제·정산 내역(한 표) → 표 읽는 법 (원본 최종판 a4fec1b2) --}}
         <div id="srReport" class="rounded-3xl bg-white p-6 ring-1 ring-ink/5">
@@ -226,6 +251,17 @@
             // 번호 칸 열기/닫기 (원본 [번호 닫기])
             const nb = document.getElementById('srNoBtn');
             if (nb) nb.onclick = () => { const t = document.querySelector('#srReport table.sr-one'); if (!t) return; t.classList.toggle('hide-no'); nb.textContent = t.classList.contains('hide-no') ? '번호 열기' : '번호 닫기'; };
+            // 메일 발송 칸 열기/닫기 · 보내기 전 확인
+            const mb = document.getElementById('srMailBox');
+            if (mb) {
+                document.getElementById('srMail').onclick = () => { mb.hidden = false; mb.elements.mail_to.focus(); };
+                document.getElementById('srMailClose').onclick = () => { mb.hidden = true; };
+                mb.onsubmit = () => {
+                    if (!confirm('아래 내용으로 메일을 보내요.\n\n받는 사람: ' + mb.elements.mail_to.value + '\n기간: ' + mb.elements.from.value + ' ~ ' + mb.elements.to.value + '\n제목: ' + mb.elements.subject.value + '\n\n보낼까요?')) return false;
+                    mb.elements.hide_no.value = document.querySelector('#srReport table.sr-one.hide-no') ? '1' : '0';
+                    mb.querySelector('button.btn-ink').disabled = true;
+                };
+            }
             document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
                 if (!confirm('이때 저장된 줄을 삭제할까요? (같은 기간을 다시 불러오면 복구돼요)')) return;
                 const j = await send(b.dataset.del, 'DELETE');

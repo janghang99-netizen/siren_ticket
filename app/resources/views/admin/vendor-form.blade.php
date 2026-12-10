@@ -18,7 +18,7 @@
                 @error('name')<p class="mt-1 text-sm text-signal">{{ $message }}</p>@enderror
             </div>
             <div class="grid gap-4 sm:grid-cols-2">
-                @foreach (['business_no' => '사업자등록번호', 'mail_order_no' => '통신판매업 신고번호', 'representative' => '대표자', 'liquor_license_no' => '주류판매 신고번호 (주류 판매 시)', 'contact_phone' => '대표 연락처', 'contact_email' => '담당자 이메일', 'address' => '사업장 주소'] as $f => $l)
+                @foreach (['business_no' => '사업자등록번호', 'mail_order_no' => '통신판매업 신고번호', 'representative' => '대표자', 'representative_birth' => '대표자 생년월일 (예: 19800131 · 국세청 신고용)', 'liquor_license_no' => '주류판매 신고번호 (주류 판매 시)', 'contact_phone' => '대표 연락처', 'contact_email' => '담당자 이메일', 'address' => '사업장 주소'] as $f => $l)
                     <div>
                         <label for="{{ $f }}" class="label">{{ $l }}</label>
                         <input id="{{ $f }}" name="{{ $f }}" class="field" value="{{ old($f, $v?->{$f}) }}">

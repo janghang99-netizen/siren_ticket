@@ -291,12 +291,35 @@ class AdminController extends Controller
 
         // 원샷 판매자 정산 대기목록 (원본 go_money.php). 페이레터를 불러온 업체는 카드결제 기준으로 표시만 덮어쓴다
         //  정산예정일이 지난 주문만 대상, 아직 안 된 주문은 노란 상자로 안내 (원본 2026-11-21 #7)
-        $pending = $service->pendingByVendor($sDate, $eDate)->map(function (array $r) use ($pg, $sDate, $eDate) {
-            [$from, $to] = $pg->pendingWindow($r['vendor'], $sDate, $eDate);
-            $r['card'] = $pg->cardSettle($r['vendor'], $from, $to);
+        //  기간 없이 열면 정산 기간(첫 정산분 · 토~금 한 주)별 한 줄, 기간을 고르거나 all=1 이면 업체별 한 줄 (원본 2026-11-26·12-03)
+        $vendorId = $request->integer('vendor') ?: null;
+        $all = $request->boolean('all') && ! $sDate && ! $eDate;
+        $weekly = ! $all && ! $sDate && ! $eDate;
+        $cutoff = SettlementService::weeklyCutoff();
+        $old = collect();
+        if ($weekly) {
+            ['rows' => $rows, 'old' => $old] = $service->pendingByWeek($vendorId);
+            $prevTo = [];   // 업체별 바로 앞 줄의 카드 정산 기간 끝 — 줄끼리 카드 기간이 겹치거나 비지 않게 잇는다
+            $pending = $rows->map(function (array $r) use ($pg, &$prevTo) {
+                $vid = $r['vendor']->id;
+                [$from, $to] = $pg->pendingWindow($r['vendor'], $r['start'], $r['end'], continue: true);
+                if (isset($prevTo[$vid]) && $to !== '') {
+                    $from = min(Carbon::parse($prevTo[$vid])->addDay()->toDateString(), $to);
+                }
+                $prevTo[$vid] = $to;
+                $r['card'] = $pg->cardSettle($r['vendor'], $from, $to);
+                $r['label_from'] = $r['start'] ?? $from;   // 정산 이력이 없는 업체의 첫 정산분: 첫 주문일(또는 첫 카드 승인일)부터
 
-            return $r;
-        });
+                return $r;
+            });
+        } else {
+            $pending = $service->pendingByVendor($sDate, $eDate, $vendorId)->map(function (array $r) use ($pg, $sDate, $eDate) {
+                [$from, $to] = $pg->pendingWindow($r['vendor'], $sDate, $eDate);
+                $r['card'] = $pg->cardSettle($r['vendor'], $from, $to);
+
+                return $r + ['start' => $sDate, 'end' => $eDate, 'is_first' => true];
+            });
+        }
         // 원샷 정산 완료목록 (원본 jungsan_list.php) — 정산서마다 같은 규칙의 승인일 기간
         $settlements = Settlement::with('vendor')->latest('id')->paginate(30)->withQueryString();
         $cards = [];
@@ -312,7 +335,8 @@ class AdminController extends Controller
             'settlements' => $settlements,
             'cards' => $cards,
             'pending' => $pending,
-            'notDue' => $service->notDueByVendor($sDate, $eDate),
+            'weekly' => $weekly, 'all' => $all, 'cutoff' => $cutoff, 'old' => $old, 'vendorId' => $vendorId,
+            'notDue' => $service->notDueByVendor($sDate, $weekly ? $cutoff : $eDate, $vendorId),
             'dueDays' => (int) \App\Models\Setting::get('settle_due_days'),
             'sDate' => $sDate, 'eDate' => $eDate,
             'importedPending' => (clone $unsettled)->whereNotNull('imported_from')->count(),
@@ -343,7 +367,7 @@ class AdminController extends Controller
     {
         $sDate = \App\Services\PgSettlementService::isYmd($request->query('s_date')) ? $request->query('s_date') : null;
         $eDate = \App\Services\PgSettlementService::isYmd($request->query('e_date')) ? $request->query('e_date') : null;
-        $rows = $service->pendingByVendor($sDate, $eDate)->map(function (array $r) use ($pg, $sDate, $eDate) {
+        $rows = $service->pendingByVendor($sDate, $eDate, $request->integer('vendor') ?: null)->map(function (array $r) use ($pg, $sDate, $eDate) {
             [$from, $to] = $pg->pendingWindow($r['vendor'], $sDate, $eDate);
             $c = $pg->cardSettle($r['vendor'], $from, $to);
             $v = $r['vendor'];
@@ -462,6 +486,7 @@ class AdminController extends Controller
             'mail_order_no' => ['nullable', 'string', 'max:40'],
             'liquor_license_no' => ['nullable', 'string', 'max:40'],
             'representative' => ['nullable', 'string', 'max:30'],
+            'representative_birth' => ['nullable', 'date_format:Ymd', 'before:today'],   // 국세청 신고자료(별지 48호) — 사업자번호가 없을 때
             'address' => ['nullable', 'string', 'max:200'],
             'contact_phone' => ['nullable', 'string', 'max:20'],
             'contact_email' => ['nullable', 'email'],

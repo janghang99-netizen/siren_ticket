@@ -126,7 +126,7 @@ class SettlementReport
     /**
      * @return array{store:string, S:string, E:string, min:string, max:string, rows:int, rate:float, vat:float, done:bool, report:?array}
      */
-    public function build(Vendor $vendor, ?string $from, ?string $to, float $rate, string $src = ''): array
+    public function build(Vendor $vendor, ?string $from, ?string $to, float $rate, string $src = '', bool $showNoPg = false): array
     {
         $PG = $this->pgRows($vendor);
         $ORD = $this->orders($vendor);
@@ -146,13 +146,19 @@ class SettlementReport
         }
         $XORD = $this->extraOrders($vendor, $PG, array_flip(array_column($ORD, 'o')));
         $wins = $this->doneWindows($vendor);
-        $out['report'] = $this->compute($ORD, $PG, $XORD, $wins, $S, $E, $rate, $vatRate, $done);
+        $out['report'] = $this->compute($ORD, $PG, $XORD, $wins, $S, $E, $rate, $vatRate, $done, $showNoPg);
 
         return $out;
     }
 
-    /** 보고서 계산 (원본 render(S, E) 와 같은 순서) */
-    public function compute(array $ORD, array $PG, array $XORD, array $wins, string $S, string $E, float $rate, float $vatRate, bool $done): array
+    /**
+     * 보고서 계산 (원본 render(S, E) 와 같은 순서)
+     *
+     * @param  bool  $showNoPg  카드로 입력됐지만 페이레터 승인이 없는 주문("승인 없음") 줄을 보일지 (원본 e7a843d2 SHOW_NOPG, 기본은 뺀다).
+     *                         뺀 줄은 내역·일 소계·요약의 다담다결제 금액에서도 빠지고, EIS 매출은 실제 금액 그대로 두며 '대사 결과'에 남긴다.
+     *                         정산금액(페이레터 합계 기준)은 달라지지 않는다.
+     */
+    public function compute(array $ORD, array $PG, array $XORD, array $wins, string $S, string $E, float $rate, float $vatRate, bool $done, bool $showNoPg = false): array
     {
         $won = fn ($v) => number_format((int) round($v));
         $day10 = fn ($d) => $d ? substr((string) $d, 0, 10) : '';
@@ -323,6 +329,93 @@ class SettlementReport
             }
         }
 
+        // (라~바) 현금·계좌이체로 입력된 주문 ↔ 주문 없이 남은 카드 승인 — POS 에는 현금으로 찍고 카드로 받은 결제(추정, 원본 e7a843d2).
+        //  위 카드 주문 연결이 다 끝난 뒤 남은 승인만 쓴다(취소된 승인은 쓰지 않는다). 맞는 승인이 없으면 그대로 현금·계좌이체.
+        $freeC = function ($day) use (&$opg, &$ojn, $OD, $ords) {
+            return array_values(array_filter($day !== '' ? ($OD[$day] ?? []) : array_keys($ords),
+                fn ($k) => $ords[$k]['g'] !== 'pg' && ! isset($opg[$k]) && ! isset($ojn[$k])));
+        };
+        // (라) 같은 날 같은 금액 (시각이 가장 가까운 것)
+        foreach ($freeC('') as $k) {
+            $best = null;
+            $bd = 1e9;
+            $om = $mins($ords[$k]['t']);
+            foreach ($freeP(substr($ords[$k]['t'], 0, 10)) as $i) {
+                if ($pgs[$i]['amt'] === $ords[$k]['amt']) {
+                    $pm = $mins($pgs[$i]['tm']);
+                    $dd = ($om >= 0 && $pm >= 0) ? abs($om - $pm) : 1e8;
+                    if ($dd < $bd) {
+                        $bd = $dd;
+                        $best = $i;
+                    }
+                }
+            }
+            if ($best !== null) {
+                $used[$best] = 1;
+                $opg[$k] = $best;
+            }
+        }
+        // (마) 같은 날 현금 주문 2~3건의 합 = 승인 1건
+        foreach ($pdays as $day) {
+            foreach ($freeP($day) as $x) {
+                if (! empty($used[$x])) {
+                    continue;
+                }
+                $c = $freeC($day);
+                $n = count($c);
+                $hit = null;
+                $xa = $pgs[$x]['amt'];
+                for ($i = 0; $i < $n && ! $hit; $i++) {
+                    for ($j = $i + 1; $j < $n && ! $hit; $j++) {
+                        if ($ords[$c[$i]]['amt'] + $ords[$c[$j]]['amt'] === $xa) {
+                            $hit = [$c[$i], $c[$j]];
+                        }
+                        for ($m = $j + 1; $m < $n && ! $hit; $m++) {
+                            if ($ords[$c[$i]]['amt'] + $ords[$c[$j]]['amt'] + $ords[$c[$m]]['amt'] === $xa) {
+                                $hit = [$c[$i], $c[$j], $c[$m]];
+                            }
+                        }
+                    }
+                }
+                if ($hit) {
+                    $used[$x] = 1;
+                    $jo[$x] = $hit;
+                    foreach ($hit as $k) {
+                        $ojn[$k] = $x;
+                    }
+                }
+            }
+        }
+        // (바) 다음 날 → 전날 같은 금액
+        foreach ($freeC('') as $k) {
+            $d = substr($ords[$k]['t'], 0, 10);
+            foreach ([1, -1] as $dk) {
+                foreach ($freeP($dayAdd($d, $dk)) as $i) {
+                    if ($pgs[$i]['amt'] === $ords[$k]['amt']) {
+                        $used[$i] = 1;
+                        $opg[$k] = $i;
+
+                        continue 3;
+                    }
+                }
+            }
+        }
+        // (사) 그래도 승인이 없는 카드(단말기) 주문 ↔ 이틀 차이 같은 금액 (카드를 먼저 받고 POS 입력이 늦은 경우 — 추정)
+        foreach ($freeO('') as $k) {
+            $d = substr($ords[$k]['t'], 0, 10);
+            foreach ([2, -2] as $dk) {
+                foreach ($freeP($dayAdd($d, $dk)) as $i) {
+                    if ($pgs[$i]['amt'] === $ords[$k]['amt']) {
+                        $used[$i] = 1;
+                        $opg[$k] = $i;
+                        $ohow[$k] = 'day2';
+
+                        continue 3;
+                    }
+                }
+            }
+        }
+
         // 내역 표
         $L = [];
         $LT = function ($k) use (&$L) {
@@ -330,6 +423,8 @@ class SettlementReport
         };
         $rows = $cls = [];
         $nNoPg = $aNoPg = $nOnly = $aOnly = $eisSum = $eisN = $nDay = $nSplit = $nJoin = $aGuess = 0;
+        $nCash = $aCash = $nDay2 = 0;    // 현금·이체 입력 → 카드 승인 연결 건수·금액 / 이틀 차이 연결 건수
+        $nHidEis = $aHidEis = 0;          // 뺀 "승인 없음" 주문 중 EIS 매출에 들어 있는 건수·금액
         // 다담다결제 합계와 EIS 매출의 차이 설명: EIS 로 넘어가지 않는 금액을 결제(구매번호)별로 (승인+취소는 상계)
         $EX = [];
         $exAdd = function ($k, $t, $kind, $amt, $note) use (&$EX) {
@@ -411,8 +506,27 @@ class SettlementReport
                 $k = $it['o'];
                 $o = $ords[$k];
                 $amt = $o['amt'];
-                $kind = self::kindOf($o['g'], $o['lab']);
-                $lk = $o['g'] === 'pg' ? $grpOf($kind).' 승인' : $kind;
+                $kind0 = self::kindOf($o['g'], $o['lab']);
+                // 현금·계좌이체로 입력됐지만 카드 승인에 연결된 주문 → 카드 결제로 센다(입력한 종류는 페이레터 칸에 적는다)
+                $cashIn = $o['g'] !== 'pg' && (isset($opg[$k]) || isset($ojn[$k]));
+                $kind = $cashIn ? '카드' : $kind0;
+                $pgWhen = fn ($i) => $pgs[$i]['day'] === $d ? ($pgs[$i]['tm'] ? substr($pgs[$i]['tm'], 11).' ' : '') : substr($pgs[$i]['day'], 5).' ';   // 같은 날이면 시각, 다른 날이면 MM-DD
+                // 카드(온라인 포함)로 입력됐지만 끝까지 페이레터 승인을 못 찾은 주문
+                if ($o['g'] === 'pg' && ! isset($opg[$k]) && ! isset($opgs[$k]) && ! isset($ojn[$k])) {
+                    $nNoPg++;
+                    $aNoPg += $amt;
+                    if (! $showNoPg) {
+                        $eisSum += $o['eis'];
+                        if ($o['eis'] > 0) {
+                            $eisN++;
+                            $nHidEis++;
+                            $aHidEis += $o['eis'];
+                        }
+
+                        continue;
+                    }
+                }
+                $lk = ($o['g'] === 'pg' || $cashIn) ? $grpOf($kind).' 승인' : $kind;
                 $LT($lk);
                 $pgAdd = 0;
                 $noX = '';
@@ -420,9 +534,13 @@ class SettlementReport
                     $p = $pgs[$opg[$k]];
                     $pgAdd = $p['amt'];
                     $noX = $pgNo($opg[$k]);
-                    if (($ohow[$k] ?? '') === 'day') {
+                    if ($cashIn) {
+                        $pc = $N($won($p['amt']).' ('.$kind0.' 입력, '.$pgWhen($opg[$k]).'카드 결제)');
+                        $nCash++;
+                        $aCash += $p['amt'];
+                    } elseif (in_array($ohow[$k] ?? '', ['day', 'day2'], true)) {
                         $pc = $N($won($p['amt']).' ('.substr($p['day'], 5).' 결제)');
-                        $nDay++;
+                        $ohow[$k] === 'day2' ? $nDay2++ : $nDay++;
                         $aGuess += $p['amt'];
                     } else {
                         $pc = $p['amt'];
@@ -438,16 +556,20 @@ class SettlementReport
                     $noX = $pgNo($x);
                     if ($jo[$x][0] === $k) {
                         $pgAdd = $pgs[$x]['amt'];
-                        $pc = $N($won($pgAdd).' ('.count($jo[$x]).'건 합쳐 결제)');
-                        $nJoin++;
-                        $aGuess += $pgAdd;
+                        if ($cashIn) {
+                            $pc = $N($won($pgAdd).' ('.$kind0.' 입력 '.count($jo[$x]).'건, '.$pgWhen($x).'카드 결제)');
+                            $nCash += count($jo[$x]);
+                            $aCash += $pgAdd;
+                        } else {
+                            $pc = $N($won($pgAdd).' ('.count($jo[$x]).'건 합쳐 결제)');
+                            $nJoin++;
+                            $aGuess += $pgAdd;
+                        }
                     } else {
                         $pc = $MUTE('합쳐 결제 ('.substr($ords[$jo[$x][0]]['t'], 11).' 줄에 포함)');
                     }
                 } elseif ($o['g'] === 'pg') {
-                    $pc = ['v' => '승인 없음 (현금·이체 추정)', 'c' => 'sr-bad'];
-                    $nNoPg++;
-                    $aNoPg += $amt;
+                    $pc = ['v' => '승인 없음 (현금·이체 추정)', 'c' => 'sr-bad'];   // 건수·금액은 위에서 셌다
                 } else {
                     $pc = $MUTE('-');
                 }
@@ -479,6 +601,9 @@ class SettlementReport
                 if (empty($used[$i]) && empty($outd[$i])) {
                     $emitPg($i, '', '');
                 }
+            }
+            if ($first) {
+                continue;   // 그날 줄이 전부 빠진 경우(승인 없음 주문만 있던 날) 소계 줄도 내지 않는다
             }
             $rows[] = [$d.' 소계', '', '', $NO(''), $dDa, '', $dPg];
             $cls[] = 'dsum';
@@ -515,13 +640,16 @@ class SettlementReport
 
         // 대사 결과
         $exL = array_values(array_filter($EX, fn ($x) => $x['net'] != 0));
+        $hidTxt = (! $showNoPg && $nHidEis) ? "카드 승인이 없어 내역에서 뺀 주문 {$nHidEis}건 ".$won($aHidEis).'원은 EIS 매출에만 들어 있습니다.' : '';
         $chk = [
-            ['카드로 입력됐지만 카드 승인이 없는 주문', $nNoPg.'건', $aNoPg, '현금·계좌이체로 받은 것으로 추정됩니다. 카드 승인이 없어 정산금에는 포함되지 않았습니다.'],
+            ['카드로 입력됐지만 카드 승인이 없는 주문', $nNoPg.'건', $aNoPg, '현금·계좌이체로 받은 것으로 추정됩니다. 카드 승인이 없어 정산금에는 포함되지 않았습니다.'
+                .((! $showNoPg && $nNoPg) ? ' 아래 내역과 위 요약의 다담다결제 금액에서 뺐습니다.' : '')],
             ['POS에 없는 카드 결제', $nOnly.'줄', $aOnly, 'POS 입력 없이 카드 리더기로만 받은 결제입니다(취소 줄 포함). 정산금에는 포함되고 EIS 매출에는 없습니다.'],
-            ['금액·날짜가 달라 추정으로 연결한 카드 결제', ($nDay + $nSplit + $nJoin).'건', $aGuess, "하루 차이 {$nDay}건 · 나눠 결제 {$nSplit}건 · 합쳐 결제 {$nJoin}건. 금액으로 추정해 연결했습니다."],
-            ['다담다결제 합계 − EIS 매출', count($exL).'건', $tA - $eisSum, $exL
-                ? 'EIS로 넘어가지 않은 결제: '.implode(', ', array_map(fn ($x) => $x['t'].' '.$x['kind'].' '.$won($x['net']).'원'.($x['note'] !== '' ? ' ('.$x['note'].')' : ''), $exL)).'.'
-                : '차이 없음. 다담다결제 합계 '.$won($tA).'원 = EIS 매출 '.$won($eisSum).'원.'],
+            ['금액·날짜가 달라 추정으로 연결한 카드 결제', ($nDay + $nDay2 + $nSplit + $nJoin).'건', $aGuess, "하루 차이 {$nDay}건 · 이틀 차이 {$nDay2}건 · 나눠 결제 {$nSplit}건 · 합쳐 결제 {$nJoin}건. 금액으로 추정해 연결했습니다."],
+            ['현금·계좌이체로 입력됐지만 카드로 받은 주문', $nCash.'건', $aCash, '주문 없이 남아 있던 같은 금액의 카드 승인에 연결했습니다(추정). 위 요약에서는 카드 승인으로 세며, 정산금에 포함됩니다.'],
+            ['다담다결제 합계 − EIS 매출', (count($exL) + ($hidTxt !== '' ? $nHidEis : 0)).'건', $tA - $eisSum, $exL
+                ? 'EIS로 넘어가지 않은 결제: '.implode(', ', array_map(fn ($x) => $x['t'].' '.$x['kind'].' '.$won($x['net']).'원'.($x['note'] !== '' ? ' ('.$x['note'].')' : ''), $exL)).'.'.($hidTxt !== '' ? ' '.$hidTxt : '')
+                : ($hidTxt !== '' ? $hidTxt : '차이 없음. 다담다결제 합계 '.$won($tA).'원 = EIS 매출 '.$won($eisSum).'원.')],
         ];
 
         $help = [
@@ -532,9 +660,12 @@ class SettlementReport
             ['원샷 처리일', '원샷 판매자 정산에서 정산완료로 처리한 날입니다. 돈을 보낸 날이 아니며, 비어 있으면 아직 처리 전입니다.'],
             ['(송금 없음)', '카드 승인이 없거나 취소된 결제, 현금·계좌이체라서 정산 처리만 되고 보낸 돈이 없는 줄입니다.'],
             ['페이레터 정산', '그 결제의 페이레터 승인·취소 금액입니다. 온라인은 구매번호가 같은 승인, 카드는 같은 날 같은 금액의 승인(여럿이면 가장 가까운 시각)을 붙였습니다.'],
-            ['(MM-DD 결제) · (나눠 결제) · (합쳐 결제)', '위 방법으로 못 붙인 카드 주문을 전날·다음 날 같은 금액, 같은 날 승인 2~3건의 합, 같은 날 주문 2~3건의 합으로 한 번 더 맞춘 줄입니다. 금액으로 추정한 것입니다.'],
-            ['승인 없음 (현금·이체 추정)', '카드로 찍혔지만 끝까지 카드 승인을 찾지 못한 주문입니다.'],
+            ['(MM-DD 결제) · (나눠 결제) · (합쳐 결제)', '위 방법으로 못 붙인 카드 주문을 전날·다음 날 같은 금액, 같은 날 승인 2~3건의 합, 같은 날 주문 2~3건의 합, 이틀 차이 같은 금액으로 한 번 더 맞춘 줄입니다. 금액으로 추정한 것입니다.'],
+            ['(현금 입력, … 카드 결제)', '현금·계좌이체로 입력된 주문에, 주문 없이 남아 있던 같은 금액의 카드 승인(같은 날, 같은 날 주문 2~3건의 합, 전날·다음 날)을 붙인 줄입니다. 결제종류는 카드로 적습니다. 금액으로 추정한 것입니다.'],
         ];
+        if ($showNoPg) {   // 뺀 보고서에는 그 줄이 없으므로 설명도 뺀다
+            $help[] = ['승인 없음 (현금·이체 추정)', '카드로 찍혔지만 끝까지 카드 승인을 찾지 못한 주문입니다.'];
+        }
 
         return [
             'smHead' => ['결제종류 · 상태', '건수', '다담다결제 / EIS', '정산완료', '미정산', '페이레터 정산'], 'sm' => $sm, 'smCls' => $smCls,
@@ -542,7 +673,8 @@ class SettlementReport
             'head' => ['결제일', '결제종류', '상태', $NO("구매번호\n결제번호\n승인번호"), '다담다결제 / EIS', '원샷 처리일', '페이레터 정산'], 'rows' => $rows, 'cls' => $cls,
             'help' => $help,
             'card' => $card, 'fee' => $fee, 'vat' => $vat, 'pay' => (int) round($pay), 'eis' => $eisSum, 'eisN' => $eisN, 'total' => $tA,
-            'L' => $L, 'counts' => ['noPg' => [$nNoPg, $aNoPg], 'only' => [$nOnly, $aOnly], 'guess' => [$nDay, $nSplit, $nJoin, $aGuess]],
+            'L' => $L, 'counts' => ['noPg' => [$nNoPg, $aNoPg], 'only' => [$nOnly, $aOnly], 'guess' => [$nDay, $nSplit, $nJoin, $aGuess], 'day2' => $nDay2, 'cash' => [$nCash, $aCash], 'hidEis' => [$nHidEis, $aHidEis]],
+            'showNoPg' => $showNoPg,
         ];
     }
 

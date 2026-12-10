@@ -354,7 +354,12 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'can:super-admin'])-
     Route::post('/settlements/oneshot/{vendor}', 'settlementOneshot')->name('settlements.oneshot');   // 원샷 판매자 정산 [정산완료]
     // 판매자 정산 보고서 (카드결제·PG 기준) — 페이레터 내역 불러오기·삭제·CSV (원본 openmarket_settle_report.php)
     Route::get('/settlements/report', [\App\Http\Controllers\SettlementReportController::class, 'show'])->name('settlements.report');
+    // 국세청 신고자료 — 별지 제48호 월별 거래 명세(판매대행자료) (원본 openmarket_tax48.php)
+    Route::get('/settlements/tax48', [\App\Http\Controllers\SettlementReportController::class, 'tax48'])->name('settlements.tax48');
+    Route::get('/settlements/tax48/export', [\App\Http\Controllers\SettlementReportController::class, 'tax48Export'])->name('settlements.tax48.export');
+    Route::get('/settlements/tax48/hometax', [\App\Http\Controllers\SettlementReportController::class, 'tax48Hometax'])->name('settlements.tax48.hometax');
     Route::get('/settlements/report/export', [\App\Http\Controllers\SettlementReportController::class, 'export'])->name('settlements.report.export');
+    Route::post('/settlements/report/mail', [\App\Http\Controllers\SettlementReportController::class, 'mail'])->middleware('throttle:20,1')->name('settlements.report.mail');   // 보고서 메일 발송
     Route::post('/settlements/pg-load', [\App\Http\Controllers\SettlementReportController::class, 'load'])->middleware('throttle:200,1')->name('settlements.pg-load');
     Route::delete('/vendors/{vendor}/pg-loads/{load}', [\App\Http\Controllers\SettlementReportController::class, 'destroyLoad'])->whereNumber('load')->name('settlements.pg-load.destroy');
     Route::get('/settlements/{settlement}', 'settlement')->name('settlements.show');
