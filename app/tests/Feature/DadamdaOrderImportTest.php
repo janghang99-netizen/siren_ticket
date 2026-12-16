@@ -73,6 +73,20 @@ class DadamdaOrderImportTest extends TestCase
         $this->assertSame(0, Order::whereNotNull('settlement_id')->count());
     }
 
+    /** 원본 fccc5867: 마일리지 결제의 매장 정산방식은 상품명 앞 [현금]/[계좌이체] 표시를 따른다 (정산 보고서에서 현금·이체로 센다) */
+    public function test_mileage_orders_follow_cash_transfer_mark(): void
+    {
+        $pm = fn ($pay, $title) => \App\Services\DadamdaOrderImporter::payMethod($pay, $title);
+        $this->assertSame('pos_cash', $pm('마일리지결제', '[현금] 아메리카노'));
+        $this->assertSame('pos_transfer', $pm('마일리지결제', '[계좌이체][포장] 라떼'));
+        $this->assertSame('마일리지결제', $pm('마일리지결제', '[현장카드] 라떼'));      // 표시가 없거나 카드면 예전처럼
+        $this->assertSame('마일리지결제', $pm('마일리지결제', '라떼 [현금]'));          // 앞에 붙은 표시만
+        $this->assertSame('pos_card', $pm('현장판매/현장카드', '[현금] 라떼'));         // 마일리지 결제가 아니면 표시를 보지 않는다
+        $this->assertSame('알수없음', $pm('', ''));
+        $this->assertSame('cash', \App\Services\SettlementReport::classify($pm('마일리지결제', '[현금] 라떼'))[0]);
+        $this->assertSame('pg', \App\Services\SettlementReport::classify($pm('마일리지결제', '라떼'))[0]);
+    }
+
     public function test_needs_store_with_products(): void
     {
         $this->artisan('dadamda:import-orders', ['--store' => 'nope'])

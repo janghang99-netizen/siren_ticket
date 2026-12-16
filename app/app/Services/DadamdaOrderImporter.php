@@ -42,6 +42,27 @@ class DadamdaOrderImporter
     ];
 
     /**
+     * 원본 결제수단 → 이쪽 pay_method.
+     *  마일리지 결제의 매장 정산방식은 원본 주문상품명 앞 [현금]/[계좌이체]/[현장카드] 표시로 저장된다(원본 my_pay_market.php).
+     *  원본 EIS 내보내기·웹훅·정산 보고서(fccc5867 sp_pay_group)와 같이 [현금]·[계좌이체] 면 현금·이체로 본다. 표시가 없으면 예전처럼 마일리지(카드).
+     *  이쪽은 가져올 때 상품명에서 [..] 표시를 떼므로 여기서 판정해 둔다.
+     */
+    public static function payMethod(string $pay, string $title): string
+    {
+        if (str_contains($pay, '마일리지')) {
+            $t = ltrim($title);
+            if (str_starts_with($t, '[현금]')) {
+                return 'pos_cash';
+            }
+            if (str_starts_with($t, '[계좌이체]')) {
+                return 'pos_transfer';
+            }
+        }
+
+        return mb_substr(self::PAY[$pay] ?? ($pay !== '' ? $pay : '알수없음'), 0, 30);
+    }
+
+    /**
      * @param  array<int, array<string, mixed>>  $orders
      * @return array{created:int, status_updated:int, skipped_existing:int, skipped_unpaid:int, placeholders:array<int,string>, cancel_requests:array<int,string>, errors:array<int,string>, total:int}
      */
@@ -122,7 +143,7 @@ class DadamdaOrderImporter
                     'status' => $status,
                     'channel' => ! empty($o['pos']) ? 'pos' : 'online',
                     'imported_from' => self::SOURCE,
-                    'pay_method' => mb_substr(self::PAY[$o['pay'] ?? ''] ?? (($o['pay'] ?? '') ?: '알수없음'), 0, 30),
+                    'pay_method' => self::payMethod((string) ($o['pay'] ?? ''), (string) ($o['lines'][0][1] ?? '')),
                     'total_amount' => $sum,
                     'mileage_used' => $mileage,
                     'paid_amount' => $sum - $mileage,

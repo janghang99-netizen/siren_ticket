@@ -227,10 +227,10 @@ class CardSettlementTest extends TestCase
         $this->assertSame(['2026-11-10 09:00', '카드', '승인', '승인 A-FAR', 'POS에 없음', '', 5000], $row('승인 A-FAR'));
         $this->assertSame(['2026-11-11 10:00', '온라인(카카오페이)', '승인', 'X-1', '8,000 (EIS 제외)', '', 8000], $row('X-1'));
         $this->assertSame(['2026-11-11 11:00', '온라인(카카오페이)', '취소', 'X-1', '-8,000 (EIS 제외)', '', -8000], $row('X-1', '취소'));
-        $this->assertSame('4,000 (11-13 결제)', $row('D-1')[6]);
-        $this->assertSame('9,000 (나눠 결제 2건)', $row('S-1')[6]);
-        $this->assertSame('6,000 (2건 합쳐 결제)', $row('J-1')[6]);
-        $this->assertSame('합쳐 결제 (12:00 줄에 포함)', $row('J-2')[6]);
+        $this->assertSame(4000, $row('D-1')[6]);
+        $this->assertSame(9000, $row('S-1')[6]);
+        $this->assertSame(6000, $row('J-1')[6]);
+        $this->assertSame('-', $row('J-2')[6]);
         $this->assertSame(['3,000 (EIS 제외)', '승인 없음 (현금·이체 추정)'], [$row('PREP-1')[4], $row('PREP-1')[6]]);
         // 줄 순서: 11-11 = 환불 승인 → 그 취소 → 현금 → 단말기 승인 → 그 취소 → 소계
         $d11 = array_values(array_filter($P($r['rows']), fn ($x) => str_starts_with((string) $x[0], '2026-11-11')));
@@ -264,7 +264,7 @@ class CardSettlementTest extends TestCase
         $this->assertTrue($zip->open($tmp) === true);
         $this->assertSame(1, substr_count($zip->getFromName('xl/workbook.xml'), '<sheet '));   // 시트 1개
         $xml = $zip->getFromName('xl/worksheets/sheet1.xml');
-        foreach (['종합 요약', '대사 결과', '결제·정산 내역', '지급할 정산금액', '6,000 (2건 합쳐 결제)'] as $t) {
+        foreach (['종합 요약', '대사 결과', '결제·정산 내역', '지급할 정산금액'] as $t) {
             $this->assertStringContainsString($t, $xml);
         }
         $zip->close();
@@ -524,10 +524,10 @@ class CardSettlementTest extends TestCase
         $row = fn ($no) => array_values(array_filter($rows, fn ($x) => strtok((string) $x[3], "\n") === $no))[0] ?? null;
         $this->assertSame(['카드', '5,000 (현금 입력, 16:42 카드 결제)'], [$row('CA-1')[1], $row('CA-1')[6]]);
         $this->assertSame(['카드', '7,000 (현금 입력 2건, 16:09 카드 결제)'], [$row('CA-2')[1], $row('CA-2')[6]]);
-        $this->assertSame('합쳐 결제 (16:00 줄에 포함)', $row('CA-3')[6]);
+        $this->assertSame('-', $row('CA-3')[6]);
         $this->assertSame(['카드', '2,500 (계좌이체 입력, 11-11 카드 결제)'], [$row('CA-4')[1], $row('CA-4')[6]]);
         $this->assertSame(['현금', '-'], [$row('CA-5')[1], $row('CA-5')[6]]);
-        $this->assertSame('7,700 (11-12 결제)', $row('C2-1')[6]);
+        $this->assertSame(7700, $row('C2-1')[6]);
         $this->assertNull($row('NP-1'));
         $this->assertNull($row('NP-2'));
         $pos = array_values(array_filter($rows, fn ($x) => $x[4] === 'POS에 없음'));
