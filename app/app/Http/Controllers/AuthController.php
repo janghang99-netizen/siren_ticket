@@ -42,6 +42,13 @@ class AuthController extends Controller
 
         $request->session()->regenerate();
 
+        // 슈퍼관리자가 OTP 를 켜 두었으면 비밀번호 다음에 OTP 번호를 묻는다 (원본 다담다 2026-12-16)
+        if (\App\Services\Auth\AdminOtp::required($request, $user)) {
+            $request->session()->put(\App\Services\Auth\AdminOtp::SINCE, now()->timestamp);
+
+            return redirect()->route('login.otp');
+        }
+
         // 심사 중·반려·정지 업체는 상태 안내 화면으로
         if ($user->isVendor() && ! $user->vendor?->isActive()) {
             return redirect()->route('partner.status');

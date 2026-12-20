@@ -21,6 +21,16 @@
     </form>
 </section>
 
+{{-- 관리자 OTP (원본 다담다 2026-12-16) --}}
+@php($otpOn = \App\Services\Auth\AdminOtp::enabled(auth()->user()))
+<section class="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-3xl bg-white p-6 ring-1 ring-ink/5">
+    <div class="min-w-0">
+        <h2 class="font-bold">관리자 OTP (2단계 인증) <span @class(['chip ml-1', 'bg-stick text-white' => $otpOn, 'bg-paper text-mist' => ! $otpOn])>{{ $otpOn ? '사용 중' : '꺼짐' }}</span></h2>
+        <p class="mt-1 max-w-2xl text-sm text-mist">켜면 운영사 계정으로 로그인할 때 비밀번호 다음에 휴대폰 OTP 앱 번호를 물어요.</p>
+    </div>
+    <a href="{{ route('admin.otp') }}" class="btn-ghost !py-2.5 text-sm">{{ $otpOn ? '관리' : '등록하기' }}</a>
+</section>
+
 {{-- 화면 이름 · 운영사 사업자 정보 (팬 화면 하단 — 통신판매중개자 고지) --}}
 <form method="POST" action="{{ route('admin.settings.site') }}" class="mb-6 rounded-3xl bg-white p-6 ring-1 ring-ink/5">
     @csrf @method('PUT')

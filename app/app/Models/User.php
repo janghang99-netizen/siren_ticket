@@ -41,6 +41,7 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'otp_secret',
     ];
 
     /**
@@ -53,6 +54,11 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'otp_secret' => 'encrypted',          // 슈퍼관리자 OTP 비밀키 (AdminOtp)
+            'otp_confirmed_at' => 'datetime',
+            'otp_last_step' => 'integer',
+            'otp_fail_count' => 'integer',
+            'otp_locked_until' => 'datetime',
         ];
     }
 

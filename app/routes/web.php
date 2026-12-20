@@ -132,6 +132,17 @@ Route::prefix('gate')->name('gate.')->middleware(['auth', 'can:check-in', 'ticke
 Route::get('/login', [AuthController::class, 'form'])->name('login');
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
+// 슈퍼관리자 OTP (원본 다담다 2026-12-16): 비밀번호 다음 단계 · 관리자 화면에서 등록/해제
+Route::get('/login/otp', [\App\Http\Controllers\AdminOtpController::class, 'challenge'])->middleware('auth')->name('login.otp');
+Route::post('/login/otp', [\App\Http\Controllers\AdminOtpController::class, 'verify'])->middleware(['auth', 'throttle:10,1'])->name('login.otp.verify');
+Route::prefix('admin')->name('admin.')->middleware(['auth', 'can:super-admin'])->controller(\App\Http\Controllers\AdminOtpController::class)->group(function () {
+    Route::get('/otp', 'show')->name('otp');
+    Route::post('/otp/start', 'start')->name('otp.start');
+    Route::post('/otp/confirm', 'confirm')->middleware('throttle:10,1')->name('otp.confirm');
+    Route::post('/otp/cancel', 'cancel')->name('otp.cancel');
+    Route::post('/otp/reset-fail', 'resetFail')->name('otp.reset-fail');
+    Route::post('/otp/disable', 'disable')->middleware('throttle:10,1')->name('otp.disable');
+});
 // 관리 화면 비밀번호 찾기·설정 (이관한 판매자는 운영사가 보낸 설정 메일로 처음 비밀번호를 정한다)
 Route::controller(\App\Http\Controllers\StaffPasswordController::class)->name('staff.password.')->group(function () {
     Route::get('/password/forgot', 'forgotForm')->name('forgot');

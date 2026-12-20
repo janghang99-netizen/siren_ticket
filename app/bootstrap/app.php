@@ -13,7 +13,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         // 관리 화면(운영사·업체)은 관리 로그인, 팬 화면(티켓 예매·내 계정)은 회원 로그인으로
-        $middleware->redirectGuestsTo(fn ($request) => $request->is('admin', 'admin/*', 'partner', 'partner/*', 'gate', 'gate/*', 'logout')
+        $middleware->redirectGuestsTo(fn ($request) => $request->is('admin', 'admin/*', 'partner', 'partner/*', 'gate', 'gate/*', 'logout', 'login/otp')
             ? route('login')
             : route('member.login', ['return' => $request->getRequestUri()]));
         $middleware->redirectUsersTo(fn ($request) => $request->is('member/*')
@@ -23,6 +23,8 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\EnsureMemberSession::class,
             // 관리 계정(운영사·업체·검표원): 비밀번호가 바뀌면 다른 기기에 남은 로그인을 끊는다
             \App\Http\Middleware\EnsureStaffSession::class,
+            // 슈퍼관리자 OTP: 이 세션에서 OTP 를 통과하기 전에는 OTP 입력 화면만 열린다
+            \App\Http\Middleware\EnsureAdminOtp::class,
         ]);
         $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
         $middleware->append(\App\Http\Middleware\BlockSearchIndexing::class);   // SITE_NOINDEX=true 인 개발 서버: 검색 노출 금지

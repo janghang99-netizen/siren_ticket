@@ -30,6 +30,7 @@
             ['admin.translations', '번역', 'admin.translations*'],
             ['admin.liquor', '주류판매 자격', 'admin.liquor*'],
             ['admin.settings', '수수료·정산 설정', 'admin.settings*'],
+            ['admin.otp', 'OTP 관리', 'admin.otp*'],   // 슈퍼관리자 2단계 인증 (원본 다담다 2026-12-17)
             ['admin.audit', '감사 로그', 'admin.audit'],
         ]
         : [

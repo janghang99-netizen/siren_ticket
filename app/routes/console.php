@@ -522,3 +522,17 @@ Artisan::command('settlement:pg-fill-time
 
     return 0;
 })->purpose('정산 보고서용 페이레터 결제 시각(evt_time)이 빈 줄을 다시 불러와 채운다');
+
+// 슈퍼관리자 OTP 끄기 — 휴대폰을 잃어버렸거나 잠겼을 때 (원본 다담다: UPDATE happy_admin_otp SET enabled='N' …)
+Artisan::command('admin:otp-off {email}', function (string $email) {
+    $user = \App\Models\User::where('email', $email)->first();
+    if (! $user || ! $user->isSuperAdmin()) {
+        $this->error('운영사 계정을 찾지 못했어요.');
+
+        return 1;
+    }
+    \App\Services\Auth\AdminOtp::disable($user);
+    $this->info("{$email} 의 OTP 를 껐어요. 비밀번호만으로 로그인한 뒤 다시 등록하세요.");
+
+    return 0;
+})->purpose('슈퍼관리자 OTP 끄기 (휴대폰 분실·잠김 복구)');
