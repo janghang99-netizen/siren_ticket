@@ -26,6 +26,9 @@
                 <div class="flex justify-between gap-3"><dt class="text-mist">휴대폰</dt><dd class="num">{{ preg_replace('/(\d{3})(\d{3,4})(\d{4})/', '$1-****-$3', $ticket->holder_phone) }}</dd></div>
                 <div class="flex justify-between gap-3"><dt class="text-mist">예매</dt><dd class="num">{{ $ticket->paid_at?->format('Y.m.d H:i:s') }}</dd></div>
                 <div class="flex justify-between gap-3"><dt class="text-mist">약관 동의</dt><dd class="num">{{ $ticket->terms_agreed_at?->format('Y.m.d H:i:s') ?? '—' }}</dd></div>
+                @foreach ($ticket->transfers as $tr)
+                    <div class="flex justify-between gap-3"><dt class="text-mist">양도 {{ $loop->iteration }}</dt><dd class="num">{{ $tr->created_at->format('m.d H:i') }} · {{ $tr->fromMember->name }} → {{ $tr->toMember->name }}</dd></div>
+                @endforeach
                 @if ($ticket->checked_in_at)<div class="flex justify-between gap-3"><dt class="text-mist">입장</dt><dd class="num">{{ $ticket->checked_in_at->format('m.d H:i') }}</dd></div>@endif
                 @if ($ticket->status === 'cancelled')
                     <div class="flex justify-between gap-3"><dt class="text-mist">취소</dt><dd class="num">{{ $ticket->cancelled_at?->format('m.d H:i') }} · {{ $ticket->cancelled_by === 'admin' ? '운영사' : '예매자' }}</dd></div>

@@ -55,6 +55,13 @@ return [
         ],
     ],
 
+    // 티켓 양도 (운영사 경유 선물하기): 회원 → 회원, 무상. 기존 NFT 소각 → 받는 사람 지갑에 재발행
+    'ticket_transfer' => [
+        'enabled' => (bool) env('SIREN_TICKET_TRANSFER', true),
+        'max_per_ticket' => (int) env('SIREN_TICKET_TRANSFER_MAX', 1),          // 티켓 한 장을 몇 번까지 양도할 수 있나 (1 = 받은 티켓은 다시 못 넘김)
+        'cutoff_hours' => (int) env('SIREN_TICKET_TRANSFER_CUTOFF_HOURS', 3),   // 공연 시작 몇 시간 전까지
+    ],
+
     // 페이레터 결제내역 조회 (판매자 정산 보고서 — 카드결제 기준 정산). 원본 btcs/config.php 의 PAYLETTER_* 와 같은 뜻.
     // 키·가맹점 ID 는 .env 에만 넣는다 (git 금지). 온라인 가맹점 2개는 사이트 공용 → 그 업체 주문번호인 줄만 저장,
     // 매장 카드단말기 가맹점은 PAYLETTER_TERMINAL_STORE(매장 코드)의 것으로 전부 저장한다.

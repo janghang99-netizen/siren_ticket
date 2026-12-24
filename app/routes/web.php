@@ -22,6 +22,9 @@ Route::controller(FanController::class)->group(function () {
     Route::get('/concerts/{event}/sections/{section}/seats', 'seats')->whereNumber('section')->middleware(['ticketing', 'throttle:120,1'])->name('concerts.seats');   // 좌석표 공연: 구역 좌석 현황
     Route::get('/tickets', 'tickets')->middleware('ticketing')->name('tickets');
     Route::post('/tickets/{ticket}/cancel', 'cancelTicket')->middleware('ticketing')->name('tickets.cancel');
+    // 티켓 양도 (운영사 경유): 받는 분 확인 → 실행. 회원 조회를 막 돌리지 못하게 분당 횟수를 묶는다
+    Route::post('/tickets/{ticket}/transfer/check', 'transferCheck')->middleware(['ticketing', 'auth:member', 'throttle:10,1'])->name('tickets.transfer.check');
+    Route::post('/tickets/{ticket}/transfer', 'transferTicket')->middleware(['ticketing', 'auth:member', 'throttle:10,1'])->name('tickets.transfer');
 
     Route::get('/order', 'orderEntry')->name('order.entry');                      // 하단 '매장주문' 탭
     // 상시 매장 주문 (공연과 상관없이 — 원본 다담다 기본 동작)

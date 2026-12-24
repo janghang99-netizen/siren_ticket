@@ -157,6 +157,11 @@ class TicketService
      */
     public function cancelByBuyer(Ticket $ticket): Ticket
     {
+        // 양도받은 티켓은 결제한 사람이 따로 있어 받은 사람이 취소·환불받을 수 없다 (공연이 취소되면 운영사가 결제한 분께 환불)
+        if ($ticket->wasTransferred()) {
+            throw new OrderException('양도받은 티켓은 취소할 수 없어요. 공연이 취소되면 결제한 분께 환불돼요.', 'transferred', 409);
+        }
+
         return $this->doCancel($ticket, 'buyer');
     }
 

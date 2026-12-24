@@ -215,10 +215,11 @@ class BenefitService
     public function releaseTicket(Ticket $ticket, int $fee): int
     {
         $cash = max(0, $ticket->paid_amount - $fee);
-        if (! $ticket->customer_id) {
+        // 양도된 티켓: 쓴 마일리지·쿠폰은 처음 결제한 고객에게 돌려준다 (받은 사람이 아니라)
+        $customer = $ticket->payerCustomerId() ? Customer::find($ticket->payerCustomerId()) : null;
+        if (! $customer) {
             return $cash;
         }
-        $customer = Customer::find($ticket->customer_id);
         $mileageBack = max(0, $ticket->mileage_used - max(0, $fee - $ticket->paid_amount));
         if ($mileageBack > 0) {
             $this->refundMileage($customer, $mileageBack, 'ticket:'.$ticket->booking_no, "mileage:restore:ticket:{$ticket->ticket_no}");

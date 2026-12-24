@@ -137,6 +137,36 @@ class NftTicketService
         }
     }
 
+    /**
+     * 양도: 지금 토큰을 소각하고, 티켓의 새 주인 지갑에 새 토큰을 발행한다 (티켓의 회원·고객을 바꾼 뒤에 부른다).
+     * 컨트랙트는 양도 불가라 전송이 아니라 소각 + 재발행이다. 새 토큰 번호는 티켓 번호와 양도 차수에서 만든다.
+     *
+     * @return array{0:?TicketToken, 1:?TicketToken} [소각한 토큰, 새 토큰] — 토큰이 없던 티켓이면 둘 다 null
+     */
+    public function reissue(Ticket $ticket): array
+    {
+        $ticket->loadMissing('member', 'customer');
+        $old = TicketToken::where('ticket_id', $ticket->id)->whereIn('status', ['minted', 'pending'])->latest('id')->first();
+        if (! $old || ! $ticket->member_id || ! $ticket->customer_id || $ticket->status !== 'paid') {
+            return [null, null];
+        }
+        $this->burn($ticket);
+
+        $chain = $this->chainFor($ticket);
+        $wallet = $this->walletFor($ticket->customer, $chain);
+        $round = TicketToken::where('ticket_id', $ticket->id)->count();
+        $new = TicketToken::create([
+            'ticket_id' => $ticket->id, 'network' => $chain->network(), 'contract' => $chain->contract(),
+            // 60비트 숫자 — 예매 때 쓰는 번호(티켓 ID)나 다른 티켓의 재발행 번호와 겹치지 않는다
+            'token_id' => (string) hexdec(substr(hash('sha256', "transfer|{$chain->network()}|{$chain->contract()}|{$ticket->ticket_no}|{$round}"), 0, 15)),
+            'owner_address' => $wallet->address, 'status' => 'pending', 'transferable' => false,
+            'metadata_hash' => hash('sha256', json_encode($this->metadata($ticket), JSON_UNESCAPED_UNICODE)),
+        ]);
+        $this->pushMint($new);
+
+        return [$old->fresh(), $new->fresh()];
+    }
+
     public function pushBurn(TicketToken $token): bool
     {
         try {

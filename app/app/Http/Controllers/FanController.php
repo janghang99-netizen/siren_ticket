@@ -275,10 +275,24 @@ class FanController extends Controller
         $phone = '';
 
         // 취소한 티켓도 내역으로 보여 준다 (취소 수수료·환불액 확인)
+        // 남에게 양도한 티켓은 뺀다 (세션에 번호가 남아 있어도 지금 주인에게만 보인다)
         $tickets = Ticket::with(['event', 'section', 'token'])->whereIn('ticket_no', $request->session()->get('ticket_nos', []))
+            ->notTransferredAway($member)
             ->get()->sortBy(fn ($t) => [$t->status === 'cancelled' ? 1 : 0, $t->event->starts_at])->values();
 
-        return view('fan.tickets', ['tickets' => $tickets, 'searched' => $phone !== '']);
+        $transfers = app(\App\Services\TicketTransferService::class);
+
+        return view('fan.tickets', [
+            'tickets' => $tickets, 'searched' => $phone !== '',
+            // 티켓별 양도 불가 사유 (null = 양도 가능). 내 회원 티켓만 본다
+            'transferBlocked' => $member
+                ? $tickets->where('member_id', $member->id)->mapWithKeys(fn (Ticket $t) => [$t->id => $transfers->blockedReason($t, $member)])
+                : collect(),
+            // 내가 양도한 티켓 (기록)
+            'given' => $member
+                ? \App\Models\TicketTransfer::with(['ticket.event', 'ticket.section', 'toMember'])->where('from_member_id', $member->id)->latest('id')->limit(30)->get()
+                : collect(),
+        ]);
     }
 
     public function stores(Request $request, Event $event): View
@@ -527,11 +541,40 @@ class FanController extends Controller
     public function cancelTicket(Request $request, Ticket $ticket, TicketService $tickets): RedirectResponse
     {
         abort_unless(in_array($ticket->ticket_no, $request->session()->get('ticket_nos', []), true), 404);
+        // 남에게 양도한 티켓은 양도한 사람이 취소할 수 없다
+        abort_unless(Ticket::whereKey($ticket->id)->notTransferredAway($request->user('member'))->exists(), 404);
         $t = $tickets->cancelByBuyer($ticket);
 
         return redirect()->route('tickets')->with('status', $t->cancel_fee
             ? '예매를 취소했어요. 취소 수수료 '.number_format($t->cancel_fee).'원을 빼고 '.number_format($t->refund_amount).'원이 환불돼요.'
             : '예매를 취소했어요. '.number_format($t->refund_amount).'원 전액 환불돼요.');
+    }
+
+    /** 양도 1단계: 받는 분 확인 — 가린 이름만 돌려준다 (번호·이메일은 보여 주지 않는다) */
+    public function transferCheck(Request $request, Ticket $ticket, \App\Services\TicketTransferService $transfers): JsonResponse
+    {
+        $member = $request->user('member');
+        abort_unless($ticket->member_id === $member->id, 404);
+        $data = $request->validate(['to' => ['required', 'string', 'max:120']], ['to.required' => '받는 분의 휴대폰 번호나 이메일을 적어 주세요.']);
+        if ($reason = $transfers->blockedReason($ticket, $member)) {
+            throw new \App\Services\OrderException($reason, 'transfer_blocked', 409);
+        }
+        $to = $transfers->findRecipient($member, $data['to']);
+
+        return response()->json(['name' => $to->maskedName()])->header('Cache-Control', 'no-store');
+    }
+
+    /** 양도 2단계: 실행 — 기존 NFT 소각, 받는 분 지갑에 새로 발행 */
+    public function transferTicket(Request $request, Ticket $ticket, \App\Services\TicketTransferService $transfers): RedirectResponse
+    {
+        $member = $request->user('member');
+        abort_unless($ticket->member_id === $member->id, 404);
+        $data = $request->validate(['to' => ['required', 'string', 'max:120']], ['to.required' => '받는 분의 휴대폰 번호나 이메일을 적어 주세요.']);
+        $to = $transfers->findRecipient($member, $data['to']);
+        $transfers->transfer($ticket, $member, $to);
+        $ticket->loadMissing('section');
+
+        return redirect()->route('tickets')->with('status', "{$ticket->seatLabel()} 티켓을 {$to->maskedName()}님께 양도했어요.");
     }
 
     public function policy(string $doc): View
@@ -566,6 +609,7 @@ class FanController extends Controller
         }
         $wanted = $request->query('ticket', $request->session()->get("active_ticket.{$event->id}"));
         $ticket = Ticket::with('section')->where('event_id', $event->id)->whereIn('ticket_no', $nos)
+            ->notTransferredAway($request->user('member'))   // 양도한 좌석으로는 주문하지 못한다
             ->when($wanted, fn ($q) => $q->orderByRaw('ticket_no = ? desc', [$wanted]))->first();
         if ($ticket) {
             $request->session()->put("active_ticket.{$event->id}", $ticket->ticket_no);

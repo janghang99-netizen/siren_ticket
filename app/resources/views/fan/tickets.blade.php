@@ -43,9 +43,12 @@
                         <span class="chip bg-stick/10 text-stick">입장 전</span>
                     @endif
                 </div>
+                @if ($t->wasTransferred())
+                    <p class="mt-2 text-xs font-semibold text-mist">양도받은 티켓이에요.</p>
+                @endif
                 {{-- NFT 티켓 + 30초마다 바뀌는 입장 코드 (캡처로는 입장 불가) --}}
                 @if ($t->token)
-                    @include('partials.ticket-chain', ['tk' => $t->token])
+                    @include('partials.ticket-chain', ['tk' => $t->token, 'received' => $t->wasTransferred()])
                     @if ($t->status === 'paid' && auth('member')->id() === $t->member_id)
                         {{-- 입장 QR: 25초마다 새 코드(30초 유효) · 검표원 휴대폰 카메라로 찍는다 · 열어 둔 동안 화면이 꺼지지 않게 --}}
                         <div class="theme-keep mt-3 rounded-2xl bg-ink p-4 text-center text-paper"
@@ -109,7 +112,51 @@
                         이 좌석으로 매장 주문하기
                     </a>
                 @endif
-                @if ($t->status === 'paid')
+                @if ($t->status === 'paid' && auth('member')->id() === $t->member_id && $transferBlocked->has($t->id))
+                    @if ($transferBlocked[$t->id] === null)
+                        {{-- 티켓 양도 (운영사 경유): 받는 분 확인 → 양도. 기존 NFT 는 소각되고 받는 분 지갑에 새로 발행된다 --}}
+                        <div class="mt-3 rounded-2xl bg-paper px-4 py-3"
+                             x-data="{ open: false, to: '', name: '', err: '', busy: false,
+                                 async check() {
+                                     this.err = ''; this.name = '';
+                                     if (!this.to.trim()) { this.err = '받는 분의 휴대폰 번호나 이메일을 적어 주세요.'; return }
+                                     this.busy = true;
+                                     try { this.name = (await api('{{ route('tickets.transfer.check', $t) }}', 'POST', { to: this.to })).name }
+                                     catch (e) { this.err = e.message }
+                                     this.busy = false;
+                                 } }">
+                            <button type="button" @click="open = !open" :aria-expanded="open" class="flex w-full items-center justify-between text-sm font-bold">
+                                <span>티켓 양도하기</span>
+                                <span class="text-xs font-semibold text-mist" x-text="open ? '닫기' : '다른 회원에게 선물'"></span>
+                            </button>
+                            <div x-show="open" x-cloak class="mt-3">
+                                <ul class="list-disc space-y-0.5 pl-4 text-xs text-mist">
+                                    <li>받는 분도 SIREN 회원이어야 해요.</li>
+                                    <li>양도하면 되돌릴 수 없고, 받은 분은 다시 양도하거나 취소할 수 없어요.</li>
+                                    <li>돈을 받고 파는 것은 안 돼요. 공연이 취소되면 결제한 분께 환불돼요.</li>
+                                </ul>
+                                <label for="to-{{ $t->id }}" class="mt-3 block text-xs font-semibold">받는 분 휴대폰 번호 또는 이메일</label>
+                                <div class="mt-1 flex gap-2">
+                                    <input id="to-{{ $t->id }}" x-model="to" @input="name = ''; err = ''" @keydown.enter.prevent="check()" class="field num min-w-0 flex-1" placeholder="010-1234-5678" autocomplete="off">
+                                    <button type="button" @click="check()" :disabled="busy" class="btn-ghost shrink-0" x-text="busy ? '확인 중…' : '받는 분 확인'"></button>
+                                </div>
+                                <p x-show="err" x-cloak x-text="err" role="alert" class="mt-2 text-xs font-bold text-signal"></p>
+                                <form x-show="name" x-cloak method="POST" action="{{ route('tickets.transfer', $t) }}" class="mt-3 rounded-xl bg-white px-3 py-3 ring-1 ring-ink/10">
+                                    @csrf
+                                    <input type="hidden" name="to" :value="to">
+                                    <p class="text-sm"><b x-text="name"></b>님께 <b>{{ $t->seatLabel() }}</b> 티켓을 양도할까요?</p>
+                                    <p class="mt-1 text-xs text-mist">이름이 맞는지 꼭 확인해 주세요. 양도하면 내 티켓에서 사라져요.</p>
+                                    <button class="btn-ink mt-3 w-full">양도하기</button>
+                                </form>
+                            </div>
+                        </div>
+                    @elseif ($t->wasTransferred())
+                        <p class="mt-3 text-center text-xs text-mist">{{ $transferBlocked[$t->id] }}</p>
+                    @endif
+                @endif
+                @if ($t->status === 'paid' && $t->wasTransferred())
+                    <p class="mt-3 text-center text-xs text-mist">양도받은 티켓은 취소할 수 없어요. 공연이 취소되면 결제한 분께 환불돼요.</p>
+                @elseif ($t->status === 'paid')
                     @php($rate = $t->cancelFeeRate())
                     @if ($rate === null)
                         <p class="mt-3 text-center text-xs text-mist">공연 당일에는 예매를 취소할 수 없어요.</p>
@@ -133,6 +180,25 @@
             <a href="{{ route('home') }}" class="btn-ink mt-5">공연 보러 가기</a>
         </div>
     @endforelse
+
+    @if ($given->isNotEmpty())
+        <section class="mt-10">
+            <h2 class="text-lg font-black">양도한 티켓</h2>
+            <ul class="mt-3 divide-y divide-ink/5 rounded-3xl bg-white px-5 ring-1 ring-ink/5">
+                @foreach ($given as $g)
+                    <li class="flex items-center justify-between gap-3 py-3 text-sm">
+                        <span class="min-w-0">
+                            <b class="block truncate">{{ $g->ticket->event->artist }} · {{ $g->ticket->seatLabel() }}</b>
+                            <span class="num text-xs text-mist">{{ $g->ticket->event->starts_at->format('Y.m.d H:i') }}</span>
+                        </span>
+                        <span class="shrink-0 text-right text-xs text-mist">
+                            {{ $g->toMember->maskedName() }}님께<br><span class="num">{{ $g->created_at->format('m.d H:i') }}</span>
+                        </span>
+                    </li>
+                @endforeach
+            </ul>
+        </section>
+    @endif
 
     @guest('member')
         <div class="mt-10 flex gap-2">

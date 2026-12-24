@@ -597,7 +597,7 @@ class AdminController extends Controller
 
     public function ticket(Ticket $ticket): View
     {
-        $ticket->load(['event', 'section']);
+        $ticket->load(['event', 'section', 'transfers.fromMember', 'transfers.toMember']);
 
         return view('admin.ticket', [
             'ticket' => $ticket,

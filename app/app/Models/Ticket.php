@@ -24,6 +24,7 @@ class Ticket extends Model
         'mileage_used' => 'integer',
         'paid_amount' => 'integer',
         'benefit_granted_at' => 'datetime',
+        'transfer_count' => 'integer',
     ];
 
     public function customer(): BelongsTo
@@ -36,10 +37,36 @@ class Ticket extends Model
         return $this->belongsTo(Member::class);
     }
 
-    /** NFT 티켓 (회원 예매분만) */
+    /** NFT 티켓 (회원 예매분만). 양도하면 토큰이 새로 발행되므로 가장 최근 토큰이 지금 토큰이다 */
     public function token(): \Illuminate\Database\Eloquent\Relations\HasOne
     {
-        return $this->hasOne(TicketToken::class);
+        return $this->hasOne(TicketToken::class)->latestOfMany();
+    }
+
+    /** 양도 기록 (오래된 것부터) */
+    public function transfers(): HasMany
+    {
+        return $this->hasMany(TicketTransfer::class)->orderBy('id');
+    }
+
+    /** 결제한 고객 — 양도된 티켓은 처음 결제한 고객, 아니면 지금 고객. 환불·쓴 마일리지·쿠폰이 돌아갈 곳 */
+    public function payerCustomerId(): ?int
+    {
+        return $this->payer_customer_id ?? $this->customer_id;
+    }
+
+    public function wasTransferred(): bool
+    {
+        return $this->transfer_count > 0;
+    }
+
+    /**
+     * 남에게 양도한 티켓은 빼기: 양도된 티켓은 지금 주인(회원)에게만 보인다.
+     * (세션에 남아 있는 티켓 번호로 양도한 사람이 계속 보거나 취소·주문하지 못하게)
+     */
+    public function scopeNotTransferredAway($query, ?Member $member)
+    {
+        return $query->where(fn ($q) => $q->where('transfer_count', 0)->when($member, fn ($q) => $q->orWhere('member_id', $member->id)));
     }
 
     /**

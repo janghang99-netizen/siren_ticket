@@ -2,7 +2,7 @@
 @php
     $pending = $tk->onChain() && ! $tk->mint_tx;
     $steps = [
-        ['발행', $pending ? '좌석 토큰을 블록체인에 보내는 중이에요' : '좌석 토큰이 내 지갑에 발행됐어요', $tk->minted_at, $tk->mint_tx, true],
+        ['발행', $pending ? '좌석 토큰을 블록체인에 보내는 중이에요' : (($received ?? false) ? '양도받은 좌석 토큰이 내 지갑에 새로 발행됐어요' : '좌석 토큰이 내 지갑에 발행됐어요'), $tk->minted_at, $tk->mint_tx, true],
         ['입장', '검표하면 ‘사용됨’이 한 번만 기록돼요', $tk->used_at, $tk->used_tx ?? null, $tk->status === 'used'],
     ];
     if ($tk->status === 'burned') {
@@ -26,7 +26,7 @@
         <p class="flex shrink-0 flex-wrap justify-end gap-1 text-[11px] font-bold">
             <span class="rounded-md bg-pick px-1.5 py-0.5 text-ink">{{ $tk->statusLabel() }}</span>
             <span class="inline-flex items-center gap-1 rounded-md bg-white/10 px-1.5 py-0.5">
-                <svg viewBox="0 0 24 24" class="h-3 w-3" fill="none" stroke="currentColor" stroke-width="2.6"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>양도 불가
+                <svg viewBox="0 0 24 24" class="h-3 w-3" fill="none" stroke="currentColor" stroke-width="2.6"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>{{ \App\Services\TicketTransferService::enabled() ? '공식 양도만' : '양도 불가' }}
             </span>
         </p>
     </div>
