@@ -36,20 +36,20 @@ return new class extends Migration
 
         // 외래 키가 쓸 일반 색인을 먼저 만들고 유일 키를 지운다 (MySQL 은 외래 키 열에 색인이 하나는 있어야 한다)
         Schema::table('ticket_tokens', function (Blueprint $t) {
-            $t->index('ticket_id', 'ticket_tokens_ticket_id_index');
+            $t->index(['ticket_id']);   // 이름은 라라벨 기본 규칙 — DB 테이블 접두어가 있는 서버에서도 맞는다
         });
         Schema::table('ticket_tokens', function (Blueprint $t) {
-            $t->dropUnique('ticket_tokens_ticket_id_unique');
+            $t->dropUnique(['ticket_id']);
         });
     }
 
     public function down(): void
     {
         Schema::table('ticket_tokens', function (Blueprint $t) {
-            $t->unique('ticket_id', 'ticket_tokens_ticket_id_unique');
+            $t->unique(['ticket_id']);
         });
         Schema::table('ticket_tokens', function (Blueprint $t) {
-            $t->dropIndex('ticket_tokens_ticket_id_index');
+            $t->dropIndex(['ticket_id']);
         });
         Schema::dropIfExists('ticket_transfers');
         Schema::table('tickets', function (Blueprint $t) {
