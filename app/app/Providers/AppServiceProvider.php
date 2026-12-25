@@ -12,6 +12,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->bind(\App\Services\Benefits\BlockchainAnchor::class, fn ($app) => $app->make(config('siren.blockchain_anchor')));
         $this->app->bind(\App\Services\Nft\TicketChain::class, fn ($app) => $app->make(config('siren.nft.chain')));
+        $this->app->bind(\App\Services\Points\Anchor\PointAnchorChain::class, fn ($app) => $app->make(config('siren.points.anchor.chain')));
         // 문자 발송: 발송사가 정해지기 전까지는 로그로만 (SIREN_SMS_DRIVER=log)
         if (config('siren.sms_driver') === 'log') {
             $this->app->bind(\App\Services\Benefits\SmsSender::class, \App\Services\Benefits\LogSmsSender::class);

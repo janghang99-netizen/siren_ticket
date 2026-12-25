@@ -552,3 +552,67 @@ Artisan::command('points:reconcile {--date=}', function (\App\Services\Points\Po
 
 \Illuminate\Support\Facades\Schedule::command('points:expire')->dailyAt('04:00')->withoutOverlapping();
 \Illuminate\Support\Facades\Schedule::command('points:reconcile')->dailyAt('04:20')->withoutOverlapping();
+
+// 유상 포인트 원장 앵커: 원장 줄을 묶어 해시를 만들고(--seal), 체인에 순서대로 적고, 적힌 것을 확인한다
+Artisan::command('points:anchor {--seal : 아직 묶이지 않은 원장 줄을 새 묶음으로 만든다}', function (\App\Services\Points\PointAnchorService $anchor) {
+    if ($this->option('seal')) {
+        $this->info('새 묶음: '.$anchor->seal());
+    }
+    $d = $anchor->push();
+    $this->info("체인 — 확정 {$d['confirmed']} · 보냄 {$d['sent']} · 대기 {$d['waiting']}");
+    if ($d['error']) {
+        $this->error($d['error']);
+
+        return 1;
+    }
+
+    return 0;
+})->purpose('유상 포인트 원장 묶음을 체인에 적는다');
+
+Artisan::command('points:anchor-verify {--chain : 확정된 묶음은 체인도 다시 읽어 대조한다}', function (\App\Services\Points\PointAnchorService $anchor) {
+    $issues = $anchor->verify((bool) $this->option('chain'));
+    foreach ($issues as $i) {
+        $this->error($i);
+    }
+    $this->info('묶음 '.\App\Models\PointAnchorBatch::count().'개 · 어긋남 '.count($issues).'건');
+    if ($issues) {
+        \Illuminate\Support\Facades\Log::critical('[포인트 앵커] 원장이 묶음과 맞지 않습니다', ['issues' => array_slice($issues, 0, 20)]);
+    }
+
+    return $issues ? 1 : 0;
+})->purpose('DB 원장을 다시 계산해 묶음(과 체인)과 대조한다');
+
+Artisan::command('points:anchor-deploy', function () {
+    $kaia = app(\App\Services\Nft\KaiaTicketChain::class);
+    $key = 'kaia_point_anchor_'.$kaia->network();
+    if ($old = \App\Models\Setting::query()->whereKey($key)->value('value')) {
+        $this->error("이미 배포한 주소가 있어요: {$old} — 새로 배포하면 지난 기록과 끊깁니다. 정말 필요하면 설정에서 그 값을 먼저 지우세요.");
+
+        return 1;
+    }
+    $artifact = json_decode(file_get_contents(base_path('blockchain/build/SirenAnchor.json')), true);
+    $tx = $kaia->deployBytecode($artifact['bytecode']);
+    $this->line("배포 트랜잭션: {$tx}");
+    for ($i = 0; $i < 30; $i++) {
+        sleep(2);
+        if ($r = $kaia->receipt($tx)) {
+            if (($r['status'] ?? '0x0') !== '0x1') {
+                $this->error('배포 실패 (status '.$r['status'].')');
+
+                return 1;
+            }
+            \App\Models\Setting::put([$key => $r['contractAddress']]);
+            $this->info('앵커 컨트랙트 주소: '.$r['contractAddress']);
+            $this->line(config('siren.nft.kaia.explorer').'/address/'.$r['contractAddress']);
+
+            return 0;
+        }
+    }
+    $this->warn('아직 블록에 안 들어갔어요. 잠시 뒤 영수증을 확인해 주세요.');
+
+    return 1;
+})->purpose('카이아에 SirenAnchor(포인트 원장 앵커) 컨트랙트를 배포한다');
+
+\Illuminate\Support\Facades\Schedule::command('points:anchor --seal')->dailyAt('04:40')->withoutOverlapping();
+\Illuminate\Support\Facades\Schedule::command('points:anchor')->everyTenMinutes()->withoutOverlapping();
+\Illuminate\Support\Facades\Schedule::command('points:anchor-verify --chain')->dailyAt('05:00')->withoutOverlapping();

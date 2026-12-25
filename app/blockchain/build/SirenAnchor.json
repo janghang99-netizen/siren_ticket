@@ -1,0 +1,171 @@
+{
+  "contractName": "SirenAnchor",
+  "compiler": "0.8.24+commit.e11b9ed9.Emscripten.clang",
+  "evmVersion": "london",
+  "abi": [
+    {
+      "inputs": [],
+      "stateMutability": "nonpayable",
+      "type": "constructor"
+    },
+    {
+      "inputs": [],
+      "name": "EmptyRoot",
+      "type": "error"
+    },
+    {
+      "inputs": [],
+      "name": "NotOperator",
+      "type": "error"
+    },
+    {
+      "inputs": [],
+      "name": "OutOfOrder",
+      "type": "error"
+    },
+    {
+      "inputs": [],
+      "name": "ZeroAddress",
+      "type": "error"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
+          "indexed": true,
+          "internalType": "uint64",
+          "name": "batch",
+          "type": "uint64"
+        },
+        {
+          "indexed": false,
+          "internalType": "bytes32",
+          "name": "root",
+          "type": "bytes32"
+        },
+        {
+          "indexed": false,
+          "internalType": "uint64",
+          "name": "count",
+          "type": "uint64"
+        }
+      ],
+      "name": "Anchored",
+      "type": "event"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "previousOperator",
+          "type": "address"
+        },
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "newOperator",
+          "type": "address"
+        }
+      ],
+      "name": "OperatorChanged",
+      "type": "event"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "uint64",
+          "name": "batch",
+          "type": "uint64"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "root",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "uint64",
+          "name": "count",
+          "type": "uint64"
+        }
+      ],
+      "name": "anchor",
+      "outputs": [],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    },
+    {
+      "inputs": [],
+      "name": "lastBatch",
+      "outputs": [
+        {
+          "internalType": "uint64",
+          "name": "",
+          "type": "uint64"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [],
+      "name": "name",
+      "outputs": [
+        {
+          "internalType": "string",
+          "name": "",
+          "type": "string"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [],
+      "name": "operator",
+      "outputs": [
+        {
+          "internalType": "address",
+          "name": "",
+          "type": "address"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "uint64",
+          "name": "",
+          "type": "uint64"
+        }
+      ],
+      "name": "rootOf",
+      "outputs": [
+        {
+          "internalType": "bytes32",
+          "name": "",
+          "type": "bytes32"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "address",
+          "name": "newOperator",
+          "type": "address"
+        }
+      ],
+      "name": "setOperator",
+      "outputs": [],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    }
+  ],
+  "bytecode": "0x608060405234801561001057600080fd5b50600080546001600160a01b0319163390811782556040519091907fd58299b712891143e76310d5e664c4203c940a67db37cf856bdaa3c5c76a802c908290a36104408061005f6000396000f3fe608060405234801561001057600080fd5b50600436106100625760003560e01c80630441d1461461006757806306fdde031461007c57806348aa4108146100ce578063570ca735146101025780639d7384d91461012d578063b3ab15fb1461015b575b600080fd5b61007a610075366004610334565b61016e565b005b6100b86040518060400160405280601981526020017f534952454e20506f696e74204c656467657220416e63686f720000000000000081525081565b6040516100c59190610370565b60405180910390f35b6000546100e990600160a01b900467ffffffffffffffff1681565b60405167ffffffffffffffff90911681526020016100c5565b600054610115906001600160a01b031681565b6040516001600160a01b0390911681526020016100c5565b61014d61013b3660046103bf565b60016020526000908152604090205481565b6040519081526020016100c5565b61007a6101693660046103e1565b61026a565b6000546001600160a01b0316331461019957604051631f0853c160e21b815260040160405180910390fd5b60005467ffffffffffffffff600160a01b9091048116908416116101d057604051637c37df9b60e01b815260040160405180910390fd5b816101ee576040516329e7276760e11b815260040160405180910390fd5b6000805467ffffffffffffffff60a01b1916600160a01b67ffffffffffffffff86811691820292909217835580835260016020908152604093849020869055835186815292851690830152917f8a625ff6b600489e76c9caf3b3e78a6b1cf48af724479bd7bdca61de573a6412910160405180910390a2505050565b6000546001600160a01b0316331461029557604051631f0853c160e21b815260040160405180910390fd5b6001600160a01b0381166102bc5760405163d92e233d60e01b815260040160405180910390fd5b600080546040516001600160a01b03808516939216917fd58299b712891143e76310d5e664c4203c940a67db37cf856bdaa3c5c76a802c91a3600080546001600160a01b0319166001600160a01b0392909216919091179055565b803567ffffffffffffffff8116811461032f57600080fd5b919050565b60008060006060848603121561034957600080fd5b61035284610317565b92506020840135915061036760408501610317565b90509250925092565b60006020808352835180602085015260005b8181101561039e57858101830151858201604001528201610382565b506000604082860101526040601f19601f8301168501019250505092915050565b6000602082840312156103d157600080fd5b6103da82610317565b9392505050565b6000602082840312156103f357600080fd5b81356001600160a01b03811681146103da57600080fdfea26469706673582212206449a1e85586f112bef9d325082f16d07f8efdaed4a395a6c655efb497d6e82164736f6c63430008180033"
+}

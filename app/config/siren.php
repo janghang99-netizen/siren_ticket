@@ -73,6 +73,14 @@ return [
         'hold_cap' => (int) env('SIREN_POINTS_HOLD_CAP', 500_000),               // 회원 한 명이 보유할 수 있는 최대 포인트
         'valid_years' => (int) env('SIREN_POINTS_VALID_YEARS', 5),               // 충전일부터 유효기간
         'restore_grace_days' => (int) env('SIREN_POINTS_RESTORE_GRACE_DAYS', 30), // 만료된 묶음으로 취소 복구될 때 주는 유예 기간
+        // 원장 앵커: 원장 줄을 묶어 해시 하나를 체인에 적는다(포인트·잔액·개인정보는 올리지 않는다). local = 묶기만 하고 체인에는 안 올림
+        'anchor' => [
+            'chain' => env('SIREN_POINTS_ANCHOR', 'local') === 'kaia' ? \App\Services\Points\Anchor\KaiaPointAnchor::class : \App\Services\Points\Anchor\LocalPointAnchor::class,
+            'contract' => env('SIREN_POINTS_ANCHOR_CONTRACT'),   // 비우면 points:anchor-deploy 가 저장한 주소 (네트워크는 nft.kaia 설정을 같이 쓴다)
+            'settle_minutes' => 10,     // 쓰인 지 이만큼 지난 줄만 묶는다
+            'resend_minutes' => 10,     // 보낸 거래가 이만큼 지나도 체인에 없으면 다시 보낸다
+            'batch_max' => 50_000,      // 묶음 하나에 넣는 최대 줄 수
+        ],
     ],
 
     // 페이레터 결제내역 조회 (판매자 정산 보고서 — 카드결제 기준 정산). 원본 btcs/config.php 의 PAYLETTER_* 와 같은 뜻.

@@ -74,6 +74,24 @@ class KaiaTicketChain implements TicketChain
         return $this->send(null, $bytecode.Abi::encode([['string', $baseUri]]), 3_000_000);
     }
 
+    /** 다른 컨트랙트(포인트 원장 앵커 등)를 생성자 인자 없이 배포한다 */
+    public function deployBytecode(string $bytecode, int $gas = 1_500_000): string
+    {
+        return $this->send(null, $bytecode, $gas);
+    }
+
+    /** 다른 컨트랙트에 운영사 키로 거래를 보낸다 — 같은 nonce 잠금을 탄다 */
+    public function transact(string $to, string $data): string
+    {
+        return $this->send($to, $data);
+    }
+
+    /** 다른 컨트랙트 읽기 전용 호출 */
+    public function callAt(string $to, string $data): string
+    {
+        return (string) $this->rpc('eth_call', [['to' => $to, 'data' => $data], 'latest']);
+    }
+
     public function receipt(string $txHash): ?array
     {
         return $this->rpc('eth_getTransactionReceipt', [$txHash]);

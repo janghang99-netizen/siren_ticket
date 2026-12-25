@@ -15,7 +15,7 @@ use Illuminate\View\View;
  */
 class PointAdminController extends Controller
 {
-    public function index(Request $request, PointLimitGuard $limits): View
+    public function index(Request $request, PointLimitGuard $limits, \App\Services\Points\Anchor\PointAnchorChain $chain): View
     {
         $q = trim((string) $request->query('q'));
         $accounts = PointAccount::with('member:id,name,phone')
@@ -30,6 +30,12 @@ class PointAdminController extends Controller
             'stats' => PointDailyStat::orderByDesc('date')->limit(14)->get(),
             'accounts' => $accounts,
             'frozen' => PointAccount::where('status', 'frozen')->count(),
+            'batches' => \App\Models\PointAnchorBatch::orderByDesc('id')->limit(10)->get(),
+            'anchor' => [
+                'on' => $chain->enabled(), 'network' => $chain->network(), 'contract' => $chain->contract(),
+                'unsealed' => \App\Models\PointEntry::whereNull('batch_id')->count(),
+                'explorer' => rtrim((string) config('siren.nft.kaia.explorer'), '/'),
+            ],
         ]);
     }
 

@@ -64,6 +64,36 @@
         </table>
     </div>
 
+    @php $batchStatus = ['sealed' => '묶음 (체인 전)', 'sent' => '보냄 · 확인 중', 'confirmed' => '체인에 기록됨', 'conflict' => '체인과 불일치']; @endphp
+    <h2 class="mb-1 text-lg font-bold">체인 기록 (원장 앵커)</h2>
+    <p class="mb-3 text-xs text-mist">
+        원장 줄을 묶어 해시 하나만 체인에 적어요. 포인트·잔액·개인정보는 올라가지 않아요.
+        {{ $anchor['on'] ? '체인: '.$anchor['network'].($anchor['contract'] ? ' · '.$anchor['contract'] : ' · 컨트랙트 미배포') : '지금은 묶기만 하고 체인에는 올리지 않아요 (SIREN_POINTS_ANCHOR 꺼짐).' }}
+        아직 묶이지 않은 줄 {{ number_format($anchor['unsealed']) }}개.
+    </p>
+    <div class="mb-6 overflow-x-auto rounded-3xl bg-white ring-1 ring-ink/5">
+        <table class="w-full min-w-[760px] text-sm">
+            <thead class="border-b border-ink/5 text-left text-xs text-mist"><tr><th class="px-5 py-3 font-semibold">묶음</th><th class="px-3 py-3 font-semibold">때</th><th class="px-3 py-3 font-semibold">원장 줄</th><th class="px-3 py-3 font-semibold">해시</th><th class="px-5 py-3 font-semibold">상태</th></tr></thead>
+            <tbody class="divide-y divide-ink/5">
+                @forelse ($batches as $b)
+                    <tr>
+                        <td class="num px-5 py-3">#{{ $b->id }}</td>
+                        <td class="num px-3 py-3 text-xs">{{ $b->created_at->format('Y.m.d H:i') }}</td>
+                        <td class="num px-3 py-3 text-xs">{{ number_format($b->entry_count) }}줄 (#{{ $b->from_entry_id }}–#{{ $b->to_entry_id }})</td>
+                        <td class="num px-3 py-3 text-[11px]" title="{{ $b->seal_hash }}">{{ substr($b->seal_hash, 0, 16) }}…</td>
+                        <td class="px-5 py-3 text-xs">
+                            <span @class(['font-bold text-signal' => $b->status === 'conflict'])>{{ $batchStatus[$b->status] ?? $b->status }}</span>
+                            @if ($b->tx_hash && $anchor['explorer']) · <a class="underline" target="_blank" rel="noopener" href="{{ $anchor['explorer'] }}/tx/{{ $b->tx_hash }}">거래 보기</a>@endif
+                            @if ($b->last_error)<br><span class="text-signal">{{ $b->last_error }}</span>@endif
+                        </td>
+                    </tr>
+                @empty
+                    <tr><td colspan="5" class="px-5 py-8 text-center text-mist">아직 묶음이 없어요. 매일 04:40에 전날까지의 원장을 묶어요.</td></tr>
+                @endforelse
+            </tbody>
+        </table>
+    </div>
+
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h2 class="text-lg font-bold">계정</h2>
         <form method="GET" class="flex gap-2">
