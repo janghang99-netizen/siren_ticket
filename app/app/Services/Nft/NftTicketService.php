@@ -37,17 +37,22 @@ class NftTicketService
         return $network === $this->local->network() ? $this->local : $this->chain;
     }
 
-    /** 고객 지갑 (현재 체인 기준 하나). 개인키는 암호화해 저장 — 운영 단계에서는 KMS 로 옮긴다. */
+    /**
+     * 고객 지갑 — 체인(네트워크)마다 하나. 개인키는 암호화해 저장 — 운영 단계에서는 KMS 로 옮긴다.
+     * 네트워크가 바뀌어도(테스트넷 → 메인넷) 예전 지갑은 그대로 둔다: 덮어쓰면 예전 체인에 발행된 토큰의 주소·키를 잃는다.
+     */
     public function walletFor(Customer $customer, TicketChain $chain): CustomerWallet
     {
-        $wallet = CustomerWallet::where('customer_id', $customer->id)->first();
-        if ($wallet && $wallet->network === $chain->network()) {
+        $find = fn () => CustomerWallet::where('customer_id', $customer->id)->where('network', $chain->network())->first();
+        if ($wallet = $find()) {
             return $wallet;
         }
         $made = $chain->createWallet($customer->id);
-        $attrs = ['network' => $chain->network(), 'address' => $made['address'], 'secret' => $made['secret']];
-
-        return $wallet ? tap($wallet)->update($attrs) : CustomerWallet::create(['customer_id' => $customer->id] + $attrs);
+        try {
+            return CustomerWallet::create(['customer_id' => $customer->id, 'network' => $chain->network(), 'address' => $made['address'], 'secret' => $made['secret']]);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            return $find() ?? throw $e;   // 같은 고객의 동시 요청이 먼저 만들었다
+        }
     }
 
     /** 회원 티켓만 발행 (비회원 시절 티켓·관리자 발급분은 토큰 없음) */
@@ -86,7 +91,13 @@ class NftTicketService
             }
             $chain = $this->chainByNetwork($token->network);
             $tx = $this->sendMint($token, $chain);
-            $token->update(['status' => 'minted', 'mint_tx' => $tx, 'minted_at' => now(), 'last_error' => null, 'contract' => $token->contract ?: $chain->contract()]);
+            $attrs = ['mint_tx' => $tx ?? $token->mint_tx, 'minted_at' => now(), 'last_error' => null, 'contract' => $token->contract ?: $chain->contract()];
+            // 보내는 사이에 취소(소각)됐으면 상태는 burned 로 두고 발행 기록만 남긴다 → 재시도가 소각을 이어서 보낸다.
+            // (여기서 minted 로 덮으면 취소한 티켓의 토큰이 체인에 살아남는다.)
+            if (TicketToken::whereKey($token->id)->where('status', 'pending')->update(['status' => 'minted'] + $attrs) === 0) {
+                TicketToken::whereKey($token->id)->update($attrs);
+            }
+            $token->refresh();
 
             return true;
         } catch (Throwable $e) {
@@ -102,37 +113,32 @@ class NftTicketService
     /**
      * 발행 전송. 실패했는데 그 번호가 체인에 이미 다른 지갑 소유로 있으면 번호를 바꿔 한 번 더 보낸다.
      * (토큰 번호는 기본이 티켓 ID 라서, DB 를 새로 만들거나 옮기면 예전에 발행한 번호와 겹칠 수 있다 — 그러면 재시도해도 영원히 실패한다.)
+     *
+     * @return ?string 트랜잭션 해시. null = 보내지 않았다 — 이 번호가 이미 이 고객 지갑에 발행돼 있다(앞선 전송의 응답만 놓친 경우).
+     *                 그때 다시 보내면 체인이 영원히 거절하므로(AlreadyMinted), 발행된 것으로 처리해야 대기에서 빠져나온다.
      */
-    private function sendMint(TicketToken $token, TicketChain $chain): string
+    private function sendMint(TicketToken $token, TicketChain $chain): ?string
     {
         try {
             return $chain->mint($token->token_id, $token->owner_address, route('nft.metadata', $token->token_id), $token->metadata_hash);
         } catch (Throwable $e) {
-            if (! $this->moveOffTakenId($token, $chain)) {
-                throw $e;
+            try {
+                $owner = $chain->ownerOf($token->token_id);
+            } catch (Throwable) {
+                throw $e;   // 체인에 물어볼 수 없으면 건드리지 않는다 (다음 재시도에서 다시 본다)
             }
+            if ($owner === null) {
+                throw $e;   // 없는 번호 — 다른 이유로 실패했다
+            }
+            if (strtolower($owner) === strtolower((string) $token->owner_address)) {
+                return null;
+            }
+            // 다른 지갑이 갖고 있다 → 티켓 번호(무작위 문자열)에서 만든 60비트 숫자로 바꿔 한 번 더. DB 를 새로 만들어도 다시 겹치지 않는다
+            $token->loadMissing('ticket');
+            $token->update(['token_id' => (string) hexdec(substr(hash('sha256', "token|{$token->network}|{$token->contract}|{$token->ticket->ticket_no}"), 0, 15))]);
 
             return $chain->mint($token->token_id, $token->owner_address, route('nft.metadata', $token->token_id), $token->metadata_hash);
         }
-    }
-
-    /** 이 번호를 체인에서 다른 지갑이 갖고 있으면 겹치지 않는 번호로 바꾼다. 바꿨으면 true */
-    private function moveOffTakenId(TicketToken $token, TicketChain $chain): bool
-    {
-        try {
-            $owner = $chain->ownerOf($token->token_id);
-        } catch (Throwable) {
-            return false;   // 체인에 물어볼 수 없으면 건드리지 않는다 (다음 재시도에서 다시 본다)
-        }
-        // 없는 번호(다른 이유로 실패)이거나, 이미 이 고객 지갑에 있는 경우(발행은 됐는데 응답만 놓침)는 번호를 바꾸면 안 된다
-        if ($owner === null || strtolower($owner) === strtolower((string) $token->owner_address)) {
-            return false;
-        }
-        $token->loadMissing('ticket');
-        // 티켓 번호(무작위 문자열)에서 만든 60비트 숫자 — DB 를 새로 만들어도 다시 겹치지 않는다
-        $token->update(['token_id' => (string) hexdec(substr(hash('sha256', "token|{$token->network}|{$token->contract}|{$token->ticket->ticket_no}"), 0, 15))]);
-
-        return true;
     }
 
     public function burn(Ticket $ticket): void
@@ -233,7 +239,7 @@ class NftTicketService
     {
         try {
             $chain = $this->chainByNetwork($token->network);
-            $token->update(['mint_tx' => $this->sendMint($token, $chain),
+            $token->update(['mint_tx' => $this->sendMint($token, $chain) ?? $token->mint_tx,
                 'minted_at' => now(), 'contract' => $token->contract ?: $chain->contract(), 'last_error' => null]);
 
             return true;
