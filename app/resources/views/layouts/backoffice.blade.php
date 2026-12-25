@@ -27,6 +27,7 @@
             ['admin.coupons.index', '쿠폰·스탬프', 'admin.coupons.*'],
             ['admin.customers.index', '고객·마일리지', 'admin.customers.*'],
             ['admin.ledger', '혜택 원장', 'admin.ledger*'],
+            ['admin.points.index', '유상 포인트', 'admin.points*'],
             ['admin.translations', '번역', 'admin.translations*'],
             ['admin.liquor', '주류판매 자격', 'admin.liquor*'],
             ['admin.settings', '수수료·정산 설정', 'admin.settings*'],

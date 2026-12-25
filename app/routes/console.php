@@ -536,3 +536,19 @@ Artisan::command('admin:otp-off {email}', function (string $email) {
 
     return 0;
 })->purpose('슈퍼관리자 OTP 끄기 (휴대폰 분실·잠김 복구)');
+
+// 유상 포인트: 유효기간이 지난 묶음 소멸 → 일일 대사(잔액 = 묶음 잔량 합 = 원장 합, 해시 체인)와 한도 집계
+Artisan::command('points:expire', function (\App\Services\Points\PointLedger $ledger) {
+    $this->info('소멸시킨 포인트 묶음: '.$ledger->expireDue());
+})->purpose('유효기간이 지난 유상 포인트를 소멸시킨다');
+
+Artisan::command('points:reconcile {--date=}', function (\App\Services\Points\PointReconciler $reconciler) {
+    // 새벽에 돌므로 기본은 어제 하루를 마감한다 (계정 검증과 발행잔액은 지금 시점)
+    $stat = $reconciler->run($this->option('date') ? \Illuminate\Support\Carbon::parse($this->option('date')) : now()->subDay());
+    $this->info("{$stat->date->toDateString()} — 발행잔액 ".number_format($stat->outstanding).'원 · 올해 발행 '.number_format($stat->issued_year)."원 · 계정 {$stat->accounts} · 불일치 {$stat->mismatches}");
+
+    return $stat->mismatches > 0 ? 1 : 0;
+})->purpose('유상 포인트 일일 대사와 등록 면제 한도 집계 (어긋난 계정은 동결)');
+
+\Illuminate\Support\Facades\Schedule::command('points:expire')->dailyAt('04:00')->withoutOverlapping();
+\Illuminate\Support\Facades\Schedule::command('points:reconcile')->dailyAt('04:20')->withoutOverlapping();

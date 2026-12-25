@@ -62,6 +62,19 @@ return [
         'cutoff_hours' => (int) env('SIREN_TICKET_TRANSFER_CUTOFF_HOURS', 3),   // 공연 시작 몇 시간 전까지
     ],
 
+    // 유상 포인트 (카드로 충전해 사이트 안에서 쓰는 선불 포인트). 기본은 꺼 둔다 — 결제대행사 연동·환불·약관이 모두 준비된 뒤에 켠다.
+    // 한도 숫자의 근거: 전자금융거래법 시행령 제15조 제5항(등록 면제: 발행잔액 30억 원·연간 총발행액 500억 원, 둘 다 미만).
+    'points' => [
+        'enabled' => (bool) env('SIREN_POINTS', false),
+        'exempt_balance_cap' => 3_000_000_000,
+        'exempt_yearly_cap' => 50_000_000_000,
+        'warn_percents' => [60, 80],                                             // 한도의 몇 %에서 알릴지
+        'block_percent' => (int) env('SIREN_POINTS_BLOCK_PERCENT', 90),          // 몇 %에서 신규 충전을 스스로 막을지
+        'hold_cap' => (int) env('SIREN_POINTS_HOLD_CAP', 500_000),               // 회원 한 명이 보유할 수 있는 최대 포인트
+        'valid_years' => (int) env('SIREN_POINTS_VALID_YEARS', 5),               // 충전일부터 유효기간
+        'restore_grace_days' => (int) env('SIREN_POINTS_RESTORE_GRACE_DAYS', 30), // 만료된 묶음으로 취소 복구될 때 주는 유예 기간
+    ],
+
     // 페이레터 결제내역 조회 (판매자 정산 보고서 — 카드결제 기준 정산). 원본 btcs/config.php 의 PAYLETTER_* 와 같은 뜻.
     // 키·가맹점 ID 는 .env 에만 넣는다 (git 금지). 온라인 가맹점 2개는 사이트 공용 → 그 업체 주문번호인 줄만 저장,
     // 매장 카드단말기 가맹점은 PAYLETTER_TERMINAL_STORE(매장 코드)의 것으로 전부 저장한다.

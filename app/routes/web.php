@@ -227,6 +227,12 @@ Route::prefix('partner')->name('partner.')->middleware(['auth', 'can:vendor'])->
     Route::put('/stamp', 'stampSave')->name('stamp.save');
 });
 
+// 운영사 유상 포인트: 한도·일일 마감·계정 원장 (조회만)
+Route::prefix('admin/points')->name('admin.points.')->middleware(['auth', 'can:super-admin'])->controller(\App\Http\Controllers\PointAdminController::class)->group(function () {
+    Route::get('/', 'index')->name('index');
+    Route::get('/{account}', 'show')->whereNumber('account')->name('show');
+});
+
 // 운영사 혜택: 쿠폰 · 고객 마일리지 · 관람 스탬프 · 혜택 원장
 Route::prefix('admin')->name('admin.')->middleware(['auth', 'can:super-admin'])->controller(\App\Http\Controllers\BenefitAdminController::class)->group(function () {
     Route::get('/coupons', 'coupons')->name('coupons.index');
