@@ -142,4 +142,33 @@ class NftTicketTest extends TestCase
             ->assertSee($base.'/nft/0xabc/'.$t->token->token_id, false)
             ->assertSee($base.'/address/'.$t->token->owner_address, false);
     }
+    /** 예매·양도 요청이 발행을 보내는 중에 매분 재시도가 같은 토큰을 한 번 더 보내지 않는다 */
+    public function test_retry_does_not_send_mint_while_another_sender_holds_the_token(): void
+    {
+        $token = $this->buy()[0]->token;
+        $firstTx = $token->mint_tx;
+        $nft = app(NftTicketService::class);
+
+        // 1) 요청 쪽이 전송 중(잠금 보유, 아직 pending)일 때 재시도가 돌면 보내지 않는다
+        $token->update(['status' => 'pending', 'mint_tx' => null]);
+        $lock = \Illuminate\Support\Facades\Cache::lock('nft:mint:'.$token->id, 120);
+        $this->assertTrue($lock->get());
+        $this->assertSame(0, $nft->retryPending()['mint']);
+        $this->assertSame('pending', $token->fresh()->status);
+        $this->assertNull($token->fresh()->mint_tx);
+        $lock->release();
+
+        // 2) 잠금이 풀리면 다음 재시도가 보낸다
+        $this->assertSame(1, $nft->retryPending()['mint']);
+        $this->assertSame('minted', $token->fresh()->status);
+
+        // 3) 재시도가 예전에 읽어 둔(pending) 행으로 뒤늦게 들어와도, 이미 발행된 토큰의 기록을 덮어쓰지 않는다
+        $stale = TicketToken::find($token->id);
+        $stale->status = 'pending';
+        $stale->syncOriginal();
+        TicketToken::whereKey($token->id)->update(['mint_tx' => '0xfirst']);
+        $this->assertTrue($nft->pushMint($stale));
+        $this->assertSame('0xfirst', $token->fresh()->mint_tx);
+        $this->assertNotNull($firstTx);
+    }
 }

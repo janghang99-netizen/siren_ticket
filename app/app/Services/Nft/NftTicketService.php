@@ -74,7 +74,16 @@ class NftTicketService
     /** 체인에 발행 전송 (실패하면 pending 으로 두고 오류를 남긴다) */
     public function pushMint(TicketToken $token): bool
     {
+        // 같은 토큰을 두 곳에서 동시에 보내지 않는다. 예매·양도 요청이 전송하는 사이에 매분 도는 재시도(nft:retry)가
+        // 아직 pending 인 같은 토큰을 집어 한 번 더 보내면, 두 번째 거래는 체인에서 실패하고 그 실패한 해시가 mint_tx 를 덮어쓴다.
+        $lock = Cache::lock('nft:mint:'.$token->id, 120);
+        if (! $lock->get()) {
+            return false;   // 다른 쪽이 보내는 중 — 실패하면 다음 재시도가 다시 집는다
+        }
         try {
+            if ($token->refresh()->status !== 'pending') {
+                return true;   // 잠금을 기다리는 사이 이미 발행됨
+            }
             $chain = $this->chainByNetwork($token->network);
             $tx = $this->sendMint($token, $chain);
             $token->update(['status' => 'minted', 'mint_tx' => $tx, 'minted_at' => now(), 'last_error' => null, 'contract' => $token->contract ?: $chain->contract()]);
@@ -85,6 +94,8 @@ class NftTicketService
             report($e);
 
             return false;
+        } finally {
+            $lock->release();
         }
     }
 
