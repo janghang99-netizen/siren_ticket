@@ -40,7 +40,7 @@ class PointReconciler
 
         $totals = [
             'charged' => $sum('charge'), 'spent' => $sum('spend'), 'restored' => $sum('restore'),
-            'refunded' => $sum('refund'), 'expired' => $sum('expire'),
+            'refunded' => max(0, $sum('refund') - $sum('refund_revert')), 'expired' => $sum('expire'),
             'outstanding' => $usage['outstanding'], 'issued_year' => $usage['issued_year'], 'issued_12m' => $usage['issued_12m'],
             'accounts' => PointAccount::count(), 'mismatches' => count($issues), 'issues' => $issues ?: null,
         ];

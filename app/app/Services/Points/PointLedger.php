@@ -162,6 +162,83 @@ class PointLedger
         }, 3));
     }
 
+    /**
+     * 환급 (회원에게 현금으로 돌려주기 위해 포인트를 뺀다). requestNo 는 환급 신청번호 — 한 번만 빠진다.
+     * 만료가 가까운 묶음부터 뺀다. 수수료 계산·지급 기록은 PointRefundService 가 한다.
+     */
+    public function refund(Member $member, int $amount, string $requestNo, ?string $reason = null): PointEntry
+    {
+        $this->assertAmount($amount);
+        $idem = 'refund:'.$requestNo;
+        if ($done = $this->replay($idem, -$amount)) {
+            return $done;
+        }
+        $account = $this->account($member);
+
+        return $this->guarded($idem, -$amount, fn () => DB::transaction(function () use ($account, $amount, $requestNo, $idem, $reason) {
+            $acc = $this->lock($account->id);
+            if ($done = $this->replay($idem, -$amount)) {
+                return $done;
+            }
+            if (! $acc->isActive()) {
+                throw new OrderException('포인트 계정을 확인하고 있어 지금은 환급할 수 없어요. 고객센터로 문의해 주세요.', 'point_frozen', 409);
+            }
+            $lots = PointLot::where('account_id', $acc->id)->where('status', 'active')->where('remaining', '>', 0)
+                ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+                ->orderByRaw('case when expires_at is null then 1 else 0 end')->orderBy('expires_at')->orderBy('id')
+                ->lockForUpdate()->get();
+            if ($lots->sum('remaining') < $amount) {
+                throw new OrderException('포인트가 부족해요.', 'point_short', 409);
+            }
+            $left = $amount;
+            $moves = [];
+            foreach ($lots as $lot) {
+                if ($left === 0) {
+                    break;
+                }
+                $take = min($left, $lot->remaining);
+                $lot->update(['remaining' => $lot->remaining - $take, 'status' => $lot->remaining === $take ? 'depleted' : 'active']);
+                $moves[$lot->id] = -$take;
+                $left -= $take;
+            }
+
+            return $this->append($acc, 'refund', -$amount, $idem, $moves, 'refund:'.$requestNo, null, null, $reason);
+        }, 3));
+    }
+
+    /** 환급 신청을 거절·철회: 뺐던 포인트를 원래 묶음으로 전부 되돌린다. 한 번만. */
+    public function refundRevert(string $requestNo, ?int $actorId = null, ?string $reason = null): PointEntry
+    {
+        $refund = PointEntry::where('idem_key', 'refund:'.$requestNo)->first();
+        if (! $refund) {
+            throw new OrderException('환급 기록이 없어요.', 'point_no_refund', 404);
+        }
+        $amount = -$refund->amount;
+        $idem = 'refund_revert:'.$requestNo;
+        if ($done = $this->replay($idem, $amount)) {
+            return $done;
+        }
+
+        return $this->guarded($idem, $amount, fn () => DB::transaction(function () use ($refund, $amount, $idem, $actorId, $reason) {
+            $acc = $this->lock($refund->account_id);
+            if ($done = $this->replay($idem, $amount)) {
+                return $done;
+            }
+            $moves = [];
+            foreach (PointEntryLot::where('entry_id', $refund->id)->get() as $used) {
+                $lot = PointLot::whereKey($used->lot_id)->lockForUpdate()->firstOrFail();
+                $attrs = ['remaining' => $lot->remaining - $used->amount, 'status' => 'active'];
+                if ($lot->expires_at && $lot->expires_at->lte(now())) {
+                    $attrs['expires_at'] = now()->addDays((int) config('siren.points.restore_grace_days', 30));
+                }
+                $lot->update($attrs);
+                $moves[$lot->id] = -$used->amount;
+            }
+
+            return $this->append($acc, 'refund_revert', $amount, $idem, $moves, $refund->subject, $refund->id, $actorId, $reason);
+        }, 3));
+    }
+
     /** 유효기간이 지난 묶음 하나를 소멸시킨다. 소멸할 것이 없으면 null */
     public function expireLot(PointLot $lot): ?PointEntry
     {

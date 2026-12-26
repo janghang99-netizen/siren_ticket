@@ -76,6 +76,17 @@ return [
         'hold_cap' => (int) env('SIREN_POINTS_HOLD_CAP', 500_000),               // 회원 한 명이 보유할 수 있는 최대 포인트
         'valid_years' => (int) env('SIREN_POINTS_VALID_YEARS', 5),               // 충전일부터 유효기간
         'restore_grace_days' => (int) env('SIREN_POINTS_RESTORE_GRACE_DAYS', 30), // 만료된 묶음으로 취소 복구될 때 주는 유예 기간
+        // 환급 수수료 (충전 건마다 계산). 포인트 약관(policies/points)의 숫자와 같아야 한다 — 바꾸면 약관도 같이 바꿀 것
+        'refund' => [
+            'free_days' => 7,                 // 충전 후 이 기간 안이면 남은 금액은 수수료 없음
+            'fee_percent' => 10,              // 그 밖의 환급 수수료 (%)
+            'fee_percent_large' => 5,         // 큰 충전 건(large_amount 초과)의 환급 수수료 (%)
+            'large_amount' => 50_000,
+            'payout_business_days' => 3,      // 신청일부터 이 영업일 안에 입금 (약관에 적는 기한)
+            'free_used_percent' => 60,        // 충전 건의 이만큼 이상 썼으면 남은 금액은 수수료 없음
+            'free_used_percent_small' => 80,  // 소액 충전 건(small_amount 이하)의 기준
+            'small_amount' => 10_000,
+        ],
         // 원장 앵커: 원장 줄을 묶어 해시 하나를 체인에 적는다(포인트·잔액·개인정보는 올리지 않는다). local = 묶기만 하고 체인에는 안 올림
         'anchor' => [
             'chain' => env('SIREN_POINTS_ANCHOR', 'local') === 'kaia' ? \App\Services\Points\Anchor\KaiaPointAnchor::class : \App\Services\Points\Anchor\LocalPointAnchor::class,

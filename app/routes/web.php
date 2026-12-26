@@ -52,7 +52,7 @@ Route::controller(FanController::class)->group(function () {
     Route::post('/benefits/coupons/{coupon}', 'claimCoupon')->middleware('throttle:20,1')->name('benefits.claim');
 
     // 약관·정책 (E1)
-    Route::get('/policies/{doc}', 'policy')->whereIn('doc', ['terms', 'privacy', 'finance', 'refund'])->name('policy');
+    Route::get('/policies/{doc}', 'policy')->whereIn('doc', ['terms', 'privacy', 'finance', 'refund', 'points'])->name('policy');
 
     // 매장 앞 픽업 전광판 (공개 — 픽업번호만 노출)
     Route::get('/display/{store}', 'display')->name('display');
@@ -228,12 +228,23 @@ Route::prefix('partner')->name('partner.')->middleware(['auth', 'can:vendor'])->
 });
 
 // 회원: 내 유상 포인트 (잔액·유효기간·내역)
-Route::get('/member/points', [\App\Http\Controllers\MemberPointController::class, 'index'])->middleware('auth:member')->name('member.points');
+Route::prefix('member/points')->name('member.points')->middleware('auth:member')->controller(\App\Http\Controllers\MemberPointController::class)->group(function () {
+    Route::get('/', 'index');
+    Route::get('/refund', 'refundForm')->name('.refund');
+    Route::post('/refund', 'refundStore')->middleware('throttle:5,1');
+    Route::post('/refund/{refund}/withdraw', 'refundWithdraw')->whereNumber('refund')->name('.refund.withdraw');
+});
 
 // 운영사 유상 포인트: 한도·일일 마감·계정 원장 (조회만)
 Route::prefix('admin/points')->name('admin.points.')->middleware(['auth', 'can:super-admin'])->controller(\App\Http\Controllers\PointAdminController::class)->group(function () {
     Route::get('/', 'index')->name('index');
     Route::get('/{account}', 'show')->whereNumber('account')->name('show');
+});
+// 운영사: 포인트 환급 신청 처리
+Route::prefix('admin/points/refunds')->name('admin.points.refunds.')->middleware(['auth', 'can:super-admin'])->controller(\App\Http\Controllers\PointRefundAdminController::class)->group(function () {
+    Route::get('/', 'index')->name('index');
+    Route::post('/{refund}/pay', 'pay')->whereNumber('refund')->name('pay');
+    Route::post('/{refund}/reject', 'reject')->whereNumber('refund')->name('reject');
 });
 
 // 운영사 혜택: 쿠폰 · 고객 마일리지 · 관람 스탬프 · 혜택 원장

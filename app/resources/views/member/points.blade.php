@@ -2,12 +2,12 @@
 @section('title', '내 포인트')
 
 @section('content')
-    @php $types = ['charge' => '충전', 'spend' => '사용', 'restore' => '취소 환원', 'refund' => '환급', 'refund_revert' => '환급 취소', 'expire' => '소멸', 'adjust' => '정정']; @endphp
+    @php $types = ['charge' => '충전', 'spend' => '사용', 'restore' => '취소 환원', 'refund' => '환급 신청', 'refund_revert' => '환급 취소', 'expire' => '소멸', 'adjust' => '정정']; @endphp
     <p class="eyebrow mt-2">내 포인트</p>
     <div class="mt-2 rounded-3xl bg-ink p-6 text-paper">
         <p class="text-xs opacity-70">쓸 수 있는 포인트</p>
         <p class="num mt-1 text-3xl font-black">{{ number_format($account?->balance ?? 0) }}<span class="font-sans text-base">원</span></p>
-        <p class="mt-2 text-xs opacity-70">1포인트 = 1원 · 사이트 안 매장 주문에 쓸 수 있어요. 다른 사람에게 줄 수 없어요.</p>
+        <p class="mt-2 text-xs opacity-70">1포인트 = 1원 · 사이트 안 매장 주문에 쓸 수 있어요. 다른 사람에게 줄 수 없어요. <a href="{{ route('policy', 'points') }}" class="underline">약관</a></p>
     </div>
 
     @if ($account?->status === 'frozen')
@@ -27,6 +27,23 @@
                 </li>
             @endforeach
         </ul>
+    @endif
+
+    @if (($account?->balance ?? 0) > 0 || $refunds->isNotEmpty())
+        <div class="mt-6 flex items-center justify-between">
+            <h2 class="font-bold">환급</h2>
+            <a href="{{ route('member.points.refund') }}" class="text-sm font-semibold text-stick">환급 신청 →</a>
+        </div>
+        @if ($refunds->isNotEmpty())
+            <ul class="mt-2 divide-y divide-ink/5 rounded-3xl bg-white px-5 text-sm ring-1 ring-ink/5">
+                @foreach ($refunds as $r)
+                    <li class="flex items-center justify-between gap-3 py-3">
+                        <div><p class="font-semibold">{{ $r->statusLabel() }}</p><p class="num text-xs text-mist">{{ $r->created_at->format('Y.m.d H:i') }} · {{ number_format($r->amount) }}포인트</p></div>
+                        <p class="num font-bold">{{ number_format($r->payout) }}원</p>
+                    </li>
+                @endforeach
+            </ul>
+        @endif
     @endif
 
     <h2 class="mb-2 mt-6 font-bold">내역</h2>

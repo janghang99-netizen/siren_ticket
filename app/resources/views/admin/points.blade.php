@@ -8,6 +8,9 @@
         $tone = fn ($pct) => $pct >= $caps['block'] ? 'bg-signal' : ($pct >= 60 ? 'bg-amber-500' : 'bg-ink');
     @endphp
 
+    @php $refundWaiting = \App\Models\PointRefund::where('status', 'requested')->count(); @endphp
+    <p class="mb-4 text-right text-sm"><a href="{{ route('admin.points.refunds.index') }}" class="font-semibold text-stick">환급 신청{{ $refundWaiting ? ' · 입금 대기 '.$refundWaiting.'건' : '' }} →</a></p>
+
     @unless ($enabled)
         <p class="mb-5 rounded-2xl bg-white px-5 py-4 text-sm ring-1 ring-ink/5">포인트 충전은 아직 <b>꺼져 있어요</b>. 결제 연동·환불·약관이 준비된 뒤에 켭니다. 지금은 원장과 대사만 돌아갑니다.</p>
     @endunless
