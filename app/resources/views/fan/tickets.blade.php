@@ -105,7 +105,7 @@
                 @if ($t->status === 'cancelled')
                     <p class="mt-4 rounded-2xl bg-paper px-4 py-3 text-sm">
                         <b>예매 취소됨</b> <span class="num text-xs text-mist">{{ $t->cancelled_at?->format('m.d H:i') }}</span><br>
-                        <span class="text-mist">취소 수수료 <span class="num">{{ number_format($t->cancel_fee) }}</span>원 · 환불 <b class="num text-ink">{{ number_format($t->refund_amount) }}</b>원</span>
+                        <span class="text-mist">취소 수수료 <span class="num">{{ number_format($t->cancel_fee) }}</span>원 · 환불 <b class="num text-ink">{{ number_format($t->refund_amount) }}</b>원@if ($t->point_refunded) · 포인트 <b class="num text-ink">{{ number_format($t->point_refunded) }}</b> 환원@endif</span>
                     </p>
                 @else
                     <a href="{{ route('stores.index', [$t->event, 'ticket' => $t->ticket_no]) }}" class="btn-stick mt-4 w-full">
@@ -163,7 +163,7 @@
                     @else
                         @php($fee = (int) (floor($t->price * $rate / 100 / 10) * 10))
                         <form method="POST" action="{{ route('tickets.cancel', $t) }}" class="mt-3 text-center"
-                              onsubmit="return confirm('{{ $t->seatLabel() }} 예매를 취소할까요?\n취소 수수료 {{ number_format($fee) }}원을 빼고 {{ number_format(max(0, $t->paid_amount - $fee)) }}원이 환불돼요.{{ $t->mileage_used ? '\n쓴 마일리지는 돌려드려요.' : '' }}')">
+                              onsubmit="return confirm('{{ $t->seatLabel() }} 예매를 취소할까요?\n취소 수수료 {{ number_format($fee) }}원을 빼고 {{ number_format(max(0, $t->paid_amount - $fee)) }}원이 환불돼요.{{ $t->point_used ? '\n포인트 '.number_format(max(0, $t->point_used - max(0, $fee - $t->paid_amount))).'은 포인트로 돌려드려요.' : '' }}{{ $t->mileage_used ? '\n쓴 마일리지는 돌려드려요.' : '' }}')">
                             @csrf
                             <button class="text-xs font-semibold text-mist underline-offset-4 hover:text-signal hover:underline">
                                 예매 취소 · {{ $rate ? '수수료 '.$rate.'% ('.number_format($fee).'원)' : '수수료 없음' }}

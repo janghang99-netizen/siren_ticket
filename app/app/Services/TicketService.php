@@ -23,8 +23,14 @@ class TicketService
      * @return Collection<int, Ticket>
      */
     public function purchase(Event $event, SeatSection $section, int $qty, string $name, string $phone, ?\Carbon\CarbonInterface $termsAgreedAt = null,
-        ?int $couponIssueId = null, int $mileageUse = 0, ?\App\Models\Member $member = null, ?array $seats = null): Collection
+        ?int $couponIssueId = null, int $mileageUse = 0, ?\App\Models\Member $member = null, ?array $seats = null, int $pointUse = 0): Collection
     {
+        if ($pointUse < 0 || ($pointUse > 0 && ! $member)) {
+            throw new OrderException('포인트는 로그인한 회원만 쓸 수 있어요.', 'point_member');
+        }
+        if ($pointUse > 0 && ! config('siren.points.enabled')) {
+            throw new OrderException('포인트 결제는 아직 준비 중이에요.', 'point_disabled');
+        }
         $phone = preg_replace('/\D/', '', $phone);
         // 좌석표 공연: 팬이 고른 좌석 (열-번). 보울 공연은 지금처럼 자동 배정.
         $picked = $section->hasSeatGrid() ? $this->pickedSeats($section, $seats ?? [], $qty) : null;
@@ -39,7 +45,9 @@ class TicketService
             throw new OrderException("한 번에 1~{$event->max_per_buyer}매까지 예매할 수 있어요.");
         }
 
-        $bought = DB::transaction(function () use ($event, $section, $qty, $name, $phone, $termsAgreedAt, $couponIssueId, $mileageUse, $member, $picked) {
+        // 동시 접속이 몰리면 DB 가 교착(deadlock)으로 한쪽을 되돌린다 → 3번까지 다시 시도하고, 그래도 안 되면 오류 화면 대신 안내한다
+        try {
+        $bought = DB::transaction(function () use ($event, $section, $qty, $name, $phone, $termsAgreedAt, $couponIssueId, $mileageUse, $member, $picked, $pointUse) {
             // 1인 매수 제한: 같은 번호 또는 같은 회원 (번호를 바꿔 가며 사는 리셀 방지)
             $owned = Ticket::where('event_id', $event->id)
                 ->where(fn ($q) => $q->where('holder_phone', $phone)->when($member, fn ($q) => $q->orWhere('member_id', $member->id)))
@@ -107,8 +115,35 @@ class TicketService
                 app(BenefitService::class)->applyToBooking($tickets, $customer, $event, $bookingNo, $couponIssueId, $mileageUse);
             }
 
+            $tickets = $tickets->map->fresh();
+            // 유상 포인트: 쿠폰·마일리지를 뺀 금액 안에서. 예매 한 건으로 한 번 차감하고 티켓마다 결제액 비율로 나눠 적는다
+            // (티켓을 한 장만 취소해도 그 장의 몫만 돌려주기 위해). 차감이 실패하면 예매 전체가 취소된다.
+            if ($pointUse > 0) {
+                $payable = (int) $tickets->sum('paid_amount');
+                if ($pointUse > $payable) {
+                    throw new OrderException('포인트는 결제할 금액까지만 쓸 수 있어요.', 'point_over');
+                }
+                app(\App\Services\Points\PointLedger::class)->spend($member, $pointUse, 'ticket:'.$bookingNo);
+                $share = $tickets->mapWithKeys(fn (Ticket $t) => [$t->id => (int) floor($pointUse * $t->paid_amount / $payable)])->all();
+                $left = $pointUse - array_sum($share);
+                foreach ($tickets as $t) {   // 내림으로 남은 몇 원은 여유가 있는 티켓에
+                    $add = min($left, $t->paid_amount - $share[$t->id]);
+                    $share[$t->id] += $add;
+                    $left -= $add;
+                }
+                foreach ($tickets as $t) {
+                    $t->update(['point_used' => $share[$t->id], 'paid_amount' => $t->paid_amount - $share[$t->id]]);
+                }
+            }
+
             return $tickets->map->fresh();
-        });
+        }, 3);
+        } catch (\Illuminate\Database\QueryException $e) {
+            if (in_array((string) $e->getCode(), ['40001', '40P01'], true) || in_array($e->errorInfo[1] ?? null, [1205, 1213], true)) {
+                throw new OrderException('접속이 몰려 예매를 마치지 못했어요. 결제는 되지 않았으니 다시 시도해 주세요.', 'busy', 409);
+            }
+            throw $e;
+        }
 
         // 회원 티켓은 NFT 발행 (좌석 잠금이 풀린 커밋 뒤에 — 실체인은 느리거나 실패할 수 있다)
         $nft = app(\App\Services\Nft\NftTicketService::class);
@@ -213,7 +248,13 @@ class TicketService
 
             $ticket->update(['status' => 'cancelled', 'cancelled_at' => now(), 'cancelled_by' => $by, 'cancel_fee' => $fee]);
             // 현금은 결제한 만큼에서 수수료를 빼고 돌려주고, 쓴 마일리지·쿠폰은 혜택 원장으로 되돌린다
-            $ticket->update(['refund_amount' => app(BenefitService::class)->releaseTicket($ticket, $fee)]);
+            // 수수료는 카드 결제분 → 포인트 → 마일리지 순으로 뺀다. 포인트는 수수료를 뺀 나머지를 원래 묶음으로 돌려준다
+            // (양도된 티켓도 처음 결제한 회원의 계정으로 돌아간다).
+            $pointBack = max(0, $ticket->point_used - max(0, $fee - $ticket->paid_amount));
+            if ($pointBack > 0) {
+                app(\App\Services\Points\PointLedger::class)->restore('ticket:'.$ticket->booking_no, $pointBack, 'ticket:'.$ticket->ticket_no.':cancel', '예매 취소');
+            }
+            $ticket->update(['point_refunded' => $pointBack, 'refund_amount' => app(BenefitService::class)->releaseTicket($ticket, $fee)]);
             SeatSection::whereKey($ticket->seat_section_id)->where('sold', '>', 0)->decrement('sold');
             DB::table('taken_seats')->where('ticket_id', $ticket->id)->delete();   // 좌석표 공연: 그 좌석을 다시 판매
 

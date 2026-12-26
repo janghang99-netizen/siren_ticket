@@ -32,7 +32,7 @@
                 @if ($ticket->checked_in_at)<div class="flex justify-between gap-3"><dt class="text-mist">입장</dt><dd class="num">{{ $ticket->checked_in_at->format('m.d H:i') }}</dd></div>@endif
                 @if ($ticket->status === 'cancelled')
                     <div class="flex justify-between gap-3"><dt class="text-mist">취소</dt><dd class="num">{{ $ticket->cancelled_at?->format('m.d H:i') }} · {{ $ticket->cancelled_by === 'admin' ? '운영사' : '예매자' }}</dd></div>
-                    <div class="flex justify-between gap-3"><dt class="text-mist">취소 수수료 · 환불</dt><dd class="num">{{ number_format($ticket->cancel_fee) }} · <b>{{ number_format($ticket->refund_amount) }}</b>원</dd></div>
+                    <div class="flex justify-between gap-3"><dt class="text-mist">취소 수수료 · 환불</dt><dd class="num">{{ number_format($ticket->cancel_fee) }} · <b>{{ number_format($ticket->refund_amount) }}</b>원{{ $ticket->point_refunded ? ' · 포인트 '.number_format($ticket->point_refunded).' 환원' : '' }}</dd></div>
                 @endif
             </dl>
         </section>

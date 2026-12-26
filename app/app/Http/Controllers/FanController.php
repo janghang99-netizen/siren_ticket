@@ -193,6 +193,7 @@ class FanController extends Controller
                 : collect([$event]),
             'member' => $request->user('member'),
             'customer' => $customer,
+            'pointBalance' => $this->pointBalance($request),
             'myCoupons' => $customer ? $benefits->usableCoupons($customer, 'ticket', null, $event) : collect(),
             'freeCoupons' => $this->claimableCoupons($customer, 'ticket', null, $event),
         ]);
@@ -240,6 +241,7 @@ class FanController extends Controller
             'agree_terms' => ['accepted'],
             'coupon_issue_id' => ['nullable', 'integer'],
             'mileage_use' => ['nullable', 'integer', 'min:0'],
+            'point_use' => ['nullable', 'integer', 'min:0'],
             'seats' => ['nullable', 'array', 'max:'.$event->max_per_buyer],
             'seats.*' => ['string', 'max:8'],
         ], [
@@ -253,7 +255,7 @@ class FanController extends Controller
 
         try {
             // 예매자 = 로그인한 회원 (가입 때 인증한 번호). 회원은 따로 문자 인증 없이 쿠폰·마일리지를 쓴다.
-            $bought = $tickets->purchase($event, $section, (int) $data['qty'], $member->name, $member->phone, now(), $couponId, $mileage, $member, $data['seats'] ?? null);
+            $bought = $tickets->purchase($event, $section, (int) $data['qty'], $member->name, $member->phone, now(), $couponId, $mileage, $member, $data['seats'] ?? null, (int) ($data['point_use'] ?? 0));
         } catch (OrderException $e) {
             return back()->withInput()->withErrors(['section_id' => $e->getMessage()]);
         }
@@ -335,8 +337,7 @@ class FanController extends Controller
             'event' => $event, 'store' => $store, 'slots' => $slots,
             'ticket' => $event ? $this->ticketFor($request, $event) : null,
             'customer' => $customer,
-            'pointBalance' => config('siren.points.enabled') && $request->user('member')
-                ? (int) \App\Models\PointAccount::where('member_id', $request->user('member')->id)->where('status', 'active')->value('balance') : 0,
+            'pointBalance' => $this->pointBalance($request),
             'myCoupons' => $customer ? $benefits->usableCoupons($customer, 'order', $store, null) : collect(),
             'freeCoupons' => $this->claimableCoupons($customer, 'order', $store, null),
             'stamp' => StampProgram::with('rewardCoupon.product')->where('store_id', $store->id)->where('is_active', true)->first(),
@@ -630,6 +631,15 @@ class FanController extends Controller
     }
 
     /** 이 세션에서 휴대폰 인증을 마친 고객 (유효 시간 안) */
+    /** 지금 쓸 수 있는 유상 포인트 (기능이 꺼져 있거나 비회원·동결 계정이면 0 → 화면에 입력칸이 안 나온다) */
+    private function pointBalance(Request $request): int
+    {
+        $member = $request->user('member');
+
+        return config('siren.points.enabled') && $member
+            ? (int) \App\Models\PointAccount::where('member_id', $member->id)->where('status', 'active')->value('balance') : 0;
+    }
+
     private function verifiedCustomer(Request $request): ?Customer
     {
         // 로그인한 회원은 가입 때 인증을 마쳤으므로 회원의 고객 혜택을 그대로 쓴다

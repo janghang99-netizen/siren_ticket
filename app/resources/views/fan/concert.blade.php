@@ -263,6 +263,10 @@
         couponId: @js(old('coupon_issue_id', '')),
         balance: {{ (int) ($customer?->mileage_balance ?? 0) }},
         mileage: @js((int) old('mileage_use', 0)),
+        pointBalance: {{ (int) ($pointBalance ?? 0) }},
+        point: @js((int) old('point_use', 0)),
+        get pointUse() { return Math.max(0, Math.min(Math.floor(Number(this.point) || 0), this.pointBalance, this.total - this.discount - this.mileageUse)) },
+        get pay() { return this.total - this.discount - this.mileageUse - this.pointUse },
         get total() { return this.section ? this.section.price * this.qty : 0 },
         get discount() {
             const c = this.coupons.find(c => c.id == this.couponId); if (!c || this.total < c.min) return 0;
@@ -559,6 +563,13 @@
                         @else
                             <p class="text-mist">로그인하면 쿠폰·마일리지를 쓸 수 있어요.</p>
                         @endif
+                        @if (($pointBalance ?? 0) > 0)
+                            <div class="mt-2 flex items-center gap-2 text-xs">
+                                <span class="shrink-0 text-mist">포인트 <b class="num text-ink">{{ number_format($pointBalance) }}</b></span>
+                                <input type="number" name="point_use" min="0" step="100" x-model="point" class="field num !py-2 text-xs" placeholder="쓸 포인트" aria-label="포인트 사용">
+                                <button type="button" class="shrink-0 font-semibold text-stick" @click="point = Math.min(pointBalance, total - discount - mileageUse)">모두 쓰기</button>
+                            </div>
+                        @endif
                         @foreach ($freeCoupons as $c)
                             <p class="mt-2 text-xs text-mist">받을 수 있는 쿠폰: <b class="text-ink">{{ $c->benefitLabel() }}</b> ({{ $c->name }}) — <a href="{{ route('benefits') }}" class="row-link text-ink">혜택에서 받기</a></p>
                         @endforeach
@@ -570,7 +581,8 @@
                         <div class="flex justify-between"><dt class="text-mist">티켓 금액</dt><dd class="num" x-text="won(total) + '원'"></dd></div>
                         <div class="flex justify-between" x-show="discount"><dt class="text-mist">쿠폰 할인</dt><dd class="num text-signal" x-text="'-' + won(discount) + '원'"></dd></div>
                         <div class="flex justify-between" x-show="mileageUse"><dt class="text-mist">마일리지</dt><dd class="num text-signal" x-text="'-' + won(mileageUse) + '원'"></dd></div>
-                        <div class="flex items-baseline justify-between border-t border-ink/10 pt-2"><dt class="font-bold">결제 금액</dt><dd class="num text-xl font-black" x-text="won(total - discount - mileageUse) + '원'"></dd></div>
+                        <div class="flex justify-between" x-show="pointUse"><dt class="text-mist">포인트</dt><dd class="num text-signal" x-text="'-' + won(pointUse) + '원'"></dd></div>
+                        <div class="flex items-baseline justify-between border-t border-ink/10 pt-2"><dt class="font-bold">결제 금액</dt><dd class="num text-xl font-black" x-text="won(pay) + '원'"></dd></div>
                     </dl>
 
                     <div class="mt-4 space-y-2 rounded-2xl bg-paper p-4 text-xs">
@@ -588,7 +600,7 @@
                         <a href="{{ route('member.login', ['return' => request()->getRequestUri()]) }}" class="mt-5 flex h-14 w-full items-center justify-center rounded-2xl bg-ink text-[17px] font-bold text-white">로그인하고 예매하기</a>
                     @elseif ($event->salesOpen())
                         <button class="mt-5 flex h-14 w-full items-center justify-center rounded-2xl bg-pick text-[17px] font-bold text-ink transition hover:brightness-95 disabled:opacity-40" :disabled="!ready">
-                            <span x-text="won(total - discount - mileageUse) + '원 결제하기'">결제하기</span>
+                            <span x-text="won(pay) + '원 결제하기'">결제하기</span>
                         </button>
                     @endif
                 </div>

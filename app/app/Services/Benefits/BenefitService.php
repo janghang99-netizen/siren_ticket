@@ -207,7 +207,7 @@ class BenefitService
     }
 
     /**
-     * 티켓 취소: 취소 수수료는 정가 기준. 현금 결제분에서 먼저 빼고, 모자라면 마일리지 몫에서 뺀다.
+     * 티켓 취소: 취소 수수료는 정가 기준. 현금 결제분에서 먼저 빼고, 모자라면 유상 포인트(TicketService), 그다음 마일리지 몫에서 뺀다.
      * 예매의 티켓이 모두 취소되면 쿠폰을 돌려준다.
      *
      * @return int 현금 환불액
@@ -220,7 +220,7 @@ class BenefitService
         if (! $customer) {
             return $cash;
         }
-        $mileageBack = max(0, $ticket->mileage_used - max(0, $fee - $ticket->paid_amount));
+        $mileageBack = max(0, $ticket->mileage_used - max(0, $fee - $ticket->paid_amount - $ticket->point_used));
         if ($mileageBack > 0) {
             $this->refundMileage($customer, $mileageBack, 'ticket:'.$ticket->booking_no, "mileage:restore:ticket:{$ticket->ticket_no}");
         }
@@ -250,7 +250,7 @@ class BenefitService
                 }
                 $customer = Customer::find($t->customer_id);
                 $subject = 'ticket:'.$t->ticket_no;
-                $earn = (int) floor($t->paid_amount * $rate / 100);
+                $earn = (int) floor(($t->paid_amount + $t->point_used) * $rate / 100);   // 포인트로 낸 금액도 돈을 낸 것
                 if ($earn > 0) {
                     $this->addMileage($customer, $earn, 'earn', $subject, '공연 관람 적립', "mileage:earn:{$subject}");
                 }

@@ -22,6 +22,8 @@ class Ticket extends Model
         'refund_amount' => 'integer',
         'coupon_discount' => 'integer',
         'mileage_used' => 'integer',
+        'point_used' => 'integer',
+        'point_refunded' => 'integer',
         'paid_amount' => 'integer',
         'benefit_granted_at' => 'datetime',
         'transfer_count' => 'integer',
