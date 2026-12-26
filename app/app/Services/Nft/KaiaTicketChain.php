@@ -66,6 +66,12 @@ class KaiaTicketChain implements TicketChain
         return '0x'.substr(Hex::strip($res), -40);
     }
 
+    /** 체인에 '입장함'이 찍혀 있나 */
+    public function isUsed(string $tokenId): bool
+    {
+        return Hex::toInt($this->read(Abi::call('used(uint256)', [['uint256', (int) $tokenId]]))) === 1;
+    }
+
     // ── 배포·운영 도구 ──
 
     /** 컨트랙트 배포 트랜잭션을 보내고 해시를 돌려준다 (주소는 영수증에서) */

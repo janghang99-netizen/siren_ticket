@@ -36,6 +36,64 @@ class NftChainFaultTest extends TestCase
         return app(TicketService::class)->purchase($this->event, $this->section, 1, $member->name, $member->phone, now(), member: $member)->first();
     }
 
+    public function test_transactions_that_never_landed_on_chain_are_found_and_sent_again(): void
+    {
+        $nft = app(\App\Services\Nft\NftTicketService::class);
+        $member = $this->makeMember('01012340031');
+
+        // 발행: 거래 해시는 받았지만 블록에 반영되지 않았다
+        $this->chain->dropNext = true;
+        $t = $this->buy($member);
+        $token = $t->token;
+        $this->assertSame('minted', $token->status);
+        $this->assertSame(['ok' => 0, 'redo' => 0, 'error' => 0], $nft->verifyChain());   // 방금 보낸 것은 기다린다
+        $this->travel(3)->minutes();
+        $this->assertSame(1, $nft->verifyChain()['redo']);
+        $this->assertSame('pending', $token->fresh()->status);
+        $nft->retryPending();
+        $this->assertSame('minted', $token->fresh()->status);
+        $this->assertSame(strtolower($token->owner_address), strtolower($this->chain->ownerOf($token->token_id)));
+        $this->travel(3)->minutes();
+        $this->assertSame(['ok' => 1, 'redo' => 0, 'error' => 0], $nft->verifyChain());
+        $this->assertSame('minted', $token->fresh()->chain_checked);
+        $this->assertSame(['ok' => 0, 'redo' => 0, 'error' => 0], $nft->verifyChain());   // 확인한 것은 다시 읽지 않는다
+
+        // 입장: '사용됨' 거래가 반영되지 않았다
+        $nft->checkIn($nft->entryCode($t->fresh()), null, $this->event->id);
+        $this->chain->dropNext = true;
+        $nft->flushUsed();
+        $this->assertNotNull($token->fresh()->used_tx);
+        $this->travel(3)->minutes();
+        $this->assertSame(1, $nft->verifyChain()['redo']);
+        $this->assertNull($token->fresh()->used_tx);
+        $nft->flushUsed();
+        $this->travel(3)->minutes();
+        $this->assertSame(1, $nft->verifyChain()['ok']);
+        $this->assertTrue($this->chain->isUsed($token->token_id));
+        $this->assertSame('used', $token->fresh()->chain_checked);
+
+        // 소각: 반영되지 않았다
+        $t2 = $this->buy($this->makeMember('01012340032'));
+        $this->chain->dropNext = true;
+        app(TicketService::class)->cancel($t2);
+        $tok2 = $t2->token->fresh();
+        $this->assertSame('burned', $tok2->status);
+        $this->travel(3)->minutes();
+        $this->assertSame(1, $nft->verifyChain()['redo']);
+        $nft->retryPending();
+        $this->assertNull($this->chain->ownerOf($tok2->token_id));
+        $this->travel(3)->minutes();
+        $nft->verifyChain();
+        $this->assertSame('burned', $tok2->fresh()->chain_checked);
+
+        // 체인을 못 읽으면 아무것도 바꾸지 않는다
+        $t3 = $this->buy($this->makeMember('01012340033'));
+        $this->travel(3)->minutes();
+        $this->chain->down = true;
+        $this->assertSame(['ok' => 0, 'redo' => 0, 'error' => 1], $nft->verifyChain());
+        $this->assertSame('minted', $t3->token->fresh()->status);
+    }
+
     public function test_switching_network_keeps_the_old_wallet_and_its_key(): void
     {
         $member = $this->makeMember('01012340021');
@@ -118,6 +176,21 @@ class FaultyChain implements TicketChain
     /** @var array<string,string> */
     public array $owners = [];
     public ?\Closure $duringMint = null;
+    /** @var array<string,bool> */
+    public array $used = [];
+    public bool $dropNext = false;   // 거래 해시는 돌려주지만 블록에는 반영되지 않는다 (실패·누락)
+
+    private function dropped(): bool
+    {
+        [$d, $this->dropNext] = [$this->dropNext, false];
+
+        return $d;
+    }
+
+    public function isUsed(string $tokenId): bool
+    {
+        return $this->used[$tokenId] ?? false;
+    }
 
     public function network(): string
     {
@@ -142,6 +215,9 @@ class FaultyChain implements TicketChain
         if (isset($this->owners[$tokenId])) {
             throw new RuntimeException('카이아 RPC 오류 (eth_estimateGas): execution reverted');
         }
+        if ($this->dropped()) {
+            return '0x'.str_repeat('d', 64);
+        }
         $this->owners[$tokenId] = $to;
         $this->mintedCount++;
         if ($hook = $this->duringMint) {
@@ -157,13 +233,19 @@ class FaultyChain implements TicketChain
 
     public function burn(string $tokenId): string
     {
-        unset($this->owners[$tokenId]);
+        if (! $this->dropped()) {
+            unset($this->owners[$tokenId]);
+        }
 
         return '0x'.str_repeat('3', 64);
     }
 
     public function markUsed(string $tokenId): string
     {
+        if (! $this->dropped()) {
+            $this->used[$tokenId] = true;
+        }
+
         return '0x'.str_repeat('4', 64);
     }
 

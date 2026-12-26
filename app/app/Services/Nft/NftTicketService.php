@@ -9,6 +9,7 @@ use App\Models\TicketToken;
 use App\Services\OrderException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -230,6 +231,58 @@ class NftTicketService
             $done['mint'] += (int) $this->pushMintOnly($t);
         }
         $done['used'] = $this->flushUsed();
+
+        return $done;
+    }
+
+    /**
+     * 보낸 거래가 체인에 실제로 반영됐는지 다시 읽어 확인한다 (스케줄러).
+     * 거래 해시를 받았다고 끝난 것이 아니다 — 블록에서 실패하거나 사라질 수 있다. 반영이 안 됐으면 다시 보내도록 되돌린다.
+     *
+     * @return array{ok:int, redo:int, error:int}
+     */
+    public function verifyChain(int $limit = 200): array
+    {
+        $done = ['ok' => 0, 'redo' => 0, 'error' => 0];
+        $tokens = TicketToken::whereIn('status', ['minted', 'burned', 'used'])
+            ->where('network', '!=', $this->local->network())
+            ->where(fn ($w) => $w->whereNull('chain_checked')->orWhereColumn('chain_checked', '!=', 'status'))
+            ->where('updated_at', '<=', now()->subMinutes(2))   // 방금 보낸 거래는 블록에 들어갈 시간을 준다
+            ->orderBy('id')->limit($limit)->get();
+        foreach ($tokens as $token) {
+            try {
+                $chain = $this->chainByNetwork($token->network);
+                $owner = $chain->ownerOf($token->token_id);
+                $mine = $owner !== null && strtolower($owner) === strtolower((string) $token->owner_address);
+                $redo = match (true) {
+                    // 발행: 체인에서 이 고객 지갑이 갖고 있어야 한다
+                    $token->status === 'minted' => $mine ? null : ['status' => 'pending'],
+                    // 소각: 체인에 없어야 한다 (소각 거래를 아직 못 보낸 것은 retryPending 몫)
+                    $token->status === 'burned' => $token->burn_tx === null || $owner === null ? null : ['burn_tx' => null],
+                    // 입장: 발행돼 있고 '사용됨'이 찍혀 있어야 한다
+                    $token->used_tx === null => null,
+                    ! $mine => ['mint_tx' => null, 'used_tx' => null],
+                    method_exists($chain, 'isUsed') && ! $chain->isUsed($token->token_id) => ['used_tx' => null],
+                    default => null,
+                };
+                if ($redo === null) {
+                    if ($token->status === 'burned' && $token->burn_tx === null || $token->status === 'used' && $token->used_tx === null) {
+                        continue;   // 아직 보내는 중 — 확인은 다음에
+                    }
+                    $token->update(['chain_checked' => $token->status]);
+                    $done['ok']++;
+
+                    continue;
+                }
+                // 상태 조건을 붙여 고친다 — 그 사이 취소·입장으로 상태가 바뀌었으면 건드리지 않는다
+                TicketToken::whereKey($token->id)->where('status', $token->status)
+                    ->update($redo + ['chain_checked' => null, 'last_error' => '체인에 반영되지 않아 다시 보냅니다']);
+                Log::warning('[NFT] 체인에 반영되지 않은 거래를 다시 보냅니다', ['token' => $token->id, 'status' => $token->status, 'redo' => array_keys($redo)]);
+                $done['redo']++;
+            } catch (Throwable $e) {
+                $done['error']++;   // 체인을 못 읽었다 — 아무것도 바꾸지 않고 다음에 다시 본다
+            }
+        }
 
         return $done;
     }
