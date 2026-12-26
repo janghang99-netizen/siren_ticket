@@ -335,6 +335,8 @@ class FanController extends Controller
             'event' => $event, 'store' => $store, 'slots' => $slots,
             'ticket' => $event ? $this->ticketFor($request, $event) : null,
             'customer' => $customer,
+            'pointBalance' => config('siren.points.enabled') && $request->user('member')
+                ? (int) \App\Models\PointAccount::where('member_id', $request->user('member')->id)->where('status', 'active')->value('balance') : 0,
             'myCoupons' => $customer ? $benefits->usableCoupons($customer, 'order', $store, null) : collect(),
             'freeCoupons' => $this->claimableCoupons($customer, 'order', $store, null),
             'stamp' => StampProgram::with('rewardCoupon.product')->where('store_id', $store->id)->where('is_active', true)->first(),
@@ -443,6 +445,7 @@ class FanController extends Controller
             'adult_confirmed' => ['boolean'],
             'coupon_issue_id' => ['nullable', 'integer'],
             'mileage_use' => ['nullable', 'integer', 'min:0'],
+            'point_use' => ['nullable', 'integer', 'min:0'],
         ], ['agree_terms.accepted' => '주문 전에 이용약관과 판매자 정보 제공에 동의해 주세요.']);
 
         // 주문 시간대는 이 공연의 것이어야 한다 (같은 매장의 다른 공연 시간대를 쓰지 못하게)
@@ -463,9 +466,17 @@ class FanController extends Controller
             ticket: $ticket,
             adultConfirmed: (bool) ($data['adult_confirmed'] ?? false),
             termsAgreedAt: now(),
-            customer: $customer, couponIssueId: $couponId, mileageUse: $mileage);
+            customer: $customer, couponIssueId: $couponId, mileageUse: $mileage,
+            pointUse: (int) ($data['point_use'] ?? 0), pointMember: $request->user('member'));
 
         $request->session()->push('order_nos', $order->order_no);
+
+        // 포인트로 전액을 냈으면 카드 결제 단계가 없다 — 바로 확정
+        if ($order->paid_amount === 0 && $order->point_used > 0) {
+            $orders->confirmPayment($order, 'POINT');
+
+            return response()->json(['result' => 'ok', 'pay_url' => route('orders.show', $order)]);
+        }
 
         return response()->json(['result' => 'ok', 'pay_url' => route('orders.pay', $order)]);
     }

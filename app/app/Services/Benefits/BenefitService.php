@@ -136,7 +136,7 @@ class BenefitService
         }
 
         $program = StampProgram::where('owner', 'store')->where('store_id', $order->store_id)->where('is_active', true)->first();
-        if ($program && $order->total_amount >= $program->min_amount && $order->paid_amount + $order->mileage_used > 0) {
+        if ($program && $order->total_amount >= $program->min_amount && $order->paid_amount + $order->mileage_used + $order->point_used > 0) {
             $qty = (int) $order->items()->sum('qty');
             if ($order->coupon_issue_id && CouponIssue::find($order->coupon_issue_id)?->coupon?->kind === 'free_item') {
                 $qty--;   // 무료로 받은 1개는 스탬프에서 뺀다 (원본: 0원 주문 제외)

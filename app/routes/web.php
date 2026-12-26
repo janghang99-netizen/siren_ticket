@@ -227,6 +227,9 @@ Route::prefix('partner')->name('partner.')->middleware(['auth', 'can:vendor'])->
     Route::put('/stamp', 'stampSave')->name('stamp.save');
 });
 
+// 회원: 내 유상 포인트 (잔액·유효기간·내역)
+Route::get('/member/points', [\App\Http\Controllers\MemberPointController::class, 'index'])->middleware('auth:member')->name('member.points');
+
 // 운영사 유상 포인트: 한도·일일 마감·계정 원장 (조회만)
 Route::prefix('admin/points')->name('admin.points.')->middleware(['auth', 'can:super-admin'])->controller(\App\Http\Controllers\PointAdminController::class)->group(function () {
     Route::get('/', 'index')->name('index');

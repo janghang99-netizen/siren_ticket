@@ -18,6 +18,7 @@ class Order extends Model
         'mileage_used' => 'integer',
         'paid_amount' => 'integer',
         'mileage_earn' => 'integer',
+        'point_used' => 'integer',
         'commission_rate' => 'decimal:2',
         'paid_at' => 'datetime',
         'preparing_at' => 'datetime',

@@ -18,6 +18,9 @@
             <a href="{{ route('orders.index') }}" class="rounded-3xl bg-white px-5 py-4 font-bold ring-1 ring-ink/5">{{ __('주문내역') }} →</a>
         @endif
         <a href="{{ route('benefits') }}" class="rounded-3xl bg-white px-5 py-4 font-bold ring-1 ring-ink/5">{{ __('마일리지·쿠폰') }} →</a>
+        @if (config('siren.points.enabled') || \App\Models\PointAccount::where('member_id', $member->id)->exists())
+            <a href="{{ route('member.points') }}" class="rounded-3xl bg-white px-5 py-4 font-bold ring-1 ring-ink/5">{{ __('내 포인트') }} →</a>
+        @endif
     </div>
 
     {{-- 보안 상태 --}}

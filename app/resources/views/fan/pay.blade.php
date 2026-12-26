@@ -17,8 +17,16 @@
         </ul>
         <div class="mt-4 flex items-baseline justify-between border-t border-ink/5 pt-4">
             <span class="font-bold">결제 금액</span>
-            <span class="num text-2xl font-black">{{ number_format($order->total_amount) }}<span class="font-sans text-base">원</span></span>
+            <span class="num text-2xl font-black">{{ number_format($order->paid_amount) }}<span class="font-sans text-base">원</span></span>
         </div>
+        @if ($order->paid_amount !== $order->total_amount)
+            <p class="num mt-1 text-right text-xs text-mist">
+                {{ number_format($order->total_amount) }}원
+                @if ($order->coupon_discount) − 쿠폰 {{ number_format($order->coupon_discount) }} @endif
+                @if ($order->mileage_used) − 마일리지 {{ number_format($order->mileage_used) }} @endif
+                @if ($order->point_used) − 포인트 {{ number_format($order->point_used) }} @endif
+            </p>
+        @endif
     </div>
 
     <p class="mt-4 rounded-2xl bg-white/70 px-4 py-3 text-sm ring-1 ring-ink/10">
@@ -28,6 +36,6 @@
 
     <form method="POST" action="{{ route('orders.confirm', $order) }}" class="mt-6">
         @csrf
-        <button class="btn-ink w-full text-base">카드로 {{ number_format($order->total_amount) }}원 결제</button>
+        <button class="btn-ink w-full text-base">카드로 {{ number_format($order->paid_amount) }}원 결제</button>
     </form>
 @endsection

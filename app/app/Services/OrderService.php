@@ -12,6 +12,7 @@ use App\Models\Store;
 use App\Models\Customer;
 use App\Models\Ticket;
 use App\Services\Benefits\BenefitService;
+use App\Services\Points\PointLedger;
 use App\Services\Payments\PaymentGateway;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -39,10 +40,17 @@ class OrderService
     public function place(Store $store, array $items, string $payMethod, ?int $slotId = null,
         string $channel = 'online', ?Ticket $ticket = null, ?string $phone = null,
         bool $adultConfirmed = false, ?CarbonInterface $termsAgreedAt = null,
-        ?Customer $customer = null, ?int $couponIssueId = null, int $mileageUse = 0): Order
+        ?Customer $customer = null, ?int $couponIssueId = null, int $mileageUse = 0,
+        int $pointUse = 0, ?\App\Models\Member $pointMember = null): Order
     {
-        if ($channel === 'pos' && ($couponIssueId || $mileageUse > 0)) {
-            throw new OrderException('현장판매에서는 쿠폰·마일리지를 쓸 수 없어요.');
+        if ($channel === 'pos' && ($couponIssueId || $mileageUse > 0 || $pointUse > 0)) {
+            throw new OrderException('현장판매에서는 쿠폰·마일리지·포인트를 쓸 수 없어요.');
+        }
+        if ($pointUse < 0 || ($pointUse > 0 && ! $pointMember)) {
+            throw new OrderException('포인트는 로그인한 회원만 쓸 수 있어요.', 'point_member');
+        }
+        if ($pointUse > 0 && ! config('siren.points.enabled')) {
+            throw new OrderException('포인트 결제는 아직 준비 중이에요.', 'point_disabled');
         }
         if (! $store->is_open || ($store->vendor_id && ! $store->vendor?->isActive())) {
             throw new OrderException("{$store->name}은(는) 지금 주문을 받지 않아요.", 'store_closed');
@@ -60,7 +68,7 @@ class OrderService
             throw new OrderException('이 결제수단은 여기서 쓸 수 없습니다.');
         }
 
-        return DB::transaction(function () use ($store, $items, $payMethod, $slotId, $channel, $ticket, $phone, $adultConfirmed, $termsAgreedAt, $customer, $couponIssueId, $mileageUse) {
+        return DB::transaction(function () use ($store, $items, $payMethod, $slotId, $channel, $ticket, $phone, $adultConfirmed, $termsAgreedAt, $customer, $couponIssueId, $mileageUse, $pointUse, $pointMember) {
             $slot = $slotId ? $this->claimCapacity($store, $slotId) : null;
 
             $lines = [];
@@ -140,6 +148,14 @@ class OrderService
 
             if ($customer && ($couponIssueId || $mileageUse > 0)) {
                 $this->benefits->applyToOrder($order, $customer, $store, $couponIssueId, $mileageUse, $unitPrices);
+            }
+            // 유상 포인트: 쿠폰·마일리지를 뺀 금액 안에서만. 차감이 실패하면(잔액 부족·동결) 주문 전체가 취소된다.
+            if ($pointUse > 0) {
+                if ($pointUse > $order->paid_amount) {
+                    throw new OrderException('포인트는 결제할 금액까지만 쓸 수 있어요.', 'point_over');
+                }
+                app(PointLedger::class)->spend($pointMember, $pointUse, 'order:'.$order->order_no);
+                $order->update(['point_used' => $pointUse, 'paid_amount' => $order->paid_amount - $pointUse]);
             }
 
             return $order->load('items');
@@ -307,6 +323,7 @@ class OrderService
             }
             $this->refundOrFail($order);
             $this->benefits->revokeForOrder($order);   // 쓴 마일리지 반환, 받은 적립금·스탬프 회수
+            $this->releasePoints($order);
 
             if ($order->status === OrderStatus::Settled && $order->store->vendor_id) {
                 SettlementAdjustment::create([
@@ -367,6 +384,7 @@ class OrderService
                 $this->refundOrFail($order);
                 $this->releaseResources($order);
                 $this->benefits->releaseOrder($order);
+                $this->releasePoints($order);
                 $this->benefits->revokeEarned($order);
                 $fields += ['status' => OrderStatus::Refunded,'cancelled_at' => now(), 'refunded_at' => now(), 'cancel_reason' => '구매자 요청 취소(매장 승인)'];
             }
@@ -384,6 +402,7 @@ class OrderService
             if ($order->status === OrderStatus::Pending) {
                 $this->releaseResources($order);
                 $this->benefits->releaseOrder($order);
+                $this->releasePoints($order);
                 $order->update(['status' => OrderStatus::Cancelled, 'cancelled_at' => now(), 'cancel_reason' => $reason]);
 
                 return true;
@@ -394,6 +413,7 @@ class OrderService
             $this->refundOrFail($order);
             $this->releaseResources($order);
             $this->benefits->releaseOrder($order);
+            $this->releasePoints($order);
             $this->benefits->revokeEarned($order);
             $order->update(['status' => OrderStatus::Refunded, 'cancelled_at' => now(), 'refunded_at' => now(), 'cancel_reason' => $reason]);
 
@@ -414,6 +434,7 @@ class OrderService
                 }
                 $this->releaseResources($order);
                 $this->benefits->releaseOrder($order);
+                $this->releasePoints($order);
                 $order->update(['status' => OrderStatus::Cancelled, 'cancelled_at' => now(), 'cancel_reason' => '결제 시간 초과']);
 
                 return 1;
@@ -434,6 +455,7 @@ class OrderService
             $this->refundOrFail($order);
             $this->releaseResources($order);
             $this->benefits->releaseOrder($order);
+            $this->releasePoints($order);
             // 수령완료를 되돌린 뒤 취소하는 경우: 수령 때 준 적립금·스탬프를 회수한다 (적립만 남기지 못하게)
             $this->benefits->revokeEarned($order);
             $order->update([
@@ -443,6 +465,14 @@ class OrderService
 
             return $order->load('items');
         });
+    }
+
+    /** 주문에 쓴 유상 포인트를 원래 묶음으로 돌려준다 (취소·만료·환불 — 여러 번 불려도 한 번만 돌아간다) */
+    private function releasePoints(Order $order): void
+    {
+        if ($order->point_used > 0) {
+            app(PointLedger::class)->restore('order:'.$order->order_no, $order->point_used, 'order:'.$order->order_no.':cancel', '주문 취소');
+        }
     }
 
     private function refundOrFail(Order $order): void

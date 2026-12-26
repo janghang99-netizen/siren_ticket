@@ -39,6 +39,8 @@
         couponId: '',
         balance: {{ (int) ($customer?->mileage_balance ?? 0) }},
         mileage: 0,
+        pointBalance: {{ (int) ($pointBalance ?? 0) }},
+        point: 0,
         init() {
             // 장바구니는 매장 화면을 벗어나도 남는다. 묶음결제는 같은 매장 상품끼리만 — 다른 매장 장바구니가 있으면 알려 준다
             let saved = null;
@@ -81,7 +83,8 @@
         },
         get mileageCap() { return Math.min(this.balance, Math.floor((this.total - this.discount) * {{ $mileageRate }} / 100)) },
         get mileageUse() { const m = Math.min(Number(this.mileage) || 0, this.mileageCap); return m >= {{ $mileageMin }} ? m : 0 },
-        get pay() { return this.total - this.discount - this.mileageUse },
+        get pointUse() { return Math.max(0, Math.min(Math.floor(Number(this.point) || 0), this.pointBalance, this.total - this.discount - this.mileageUse)) },
+        get pay() { return this.total - this.discount - this.mileageUse - this.pointUse },
         add(p, optionId = null) {
             if (this.other) {
                 if (!confirm('장바구니에 ' + this.other.store + ' 상품 ' + this.other.count + '개가 있어요. \n묶음결제는 같은 매장 상품끼리만 할 수 있어요. 비우고 이 매장 상품을 담을까요?')) return;
@@ -107,6 +110,7 @@
                     adult_confirmed: this.adult,
                     coupon_issue_id: this.discount ? this.couponId : null,
                     mileage_use: this.mileageUse,
+                    point_use: this.pointUse,
                     items: this.cart.map(l => ({ product_id: l.product_id, option_id: l.option_id, qty: l.qty, dine_option: this.dine })),
                 });
                 try { localStorage.removeItem('siren_cart') } catch (e) {}
@@ -277,6 +281,14 @@
                         <span class="sr-only">마일리지 사용</span>
                         <input type="number" min="0" step="100" x-model="mileage" class="field num !py-2 text-xs" :placeholder="'마일리지 (최대 ' + won(mileageCap) + ')'">
                     </label>
+                    @if (($pointBalance ?? 0) > 0)
+                        <label class="col-span-2 flex items-center gap-2">
+                            <span class="shrink-0 text-mist">포인트 <b class="num text-ink">{{ number_format($pointBalance) }}</b></span>
+                            <input type="number" min="0" step="100" x-model="point" class="field num !py-2 text-xs" placeholder="쓸 포인트">
+                            <button type="button" class="shrink-0 font-semibold text-stick" @click="point = Math.min(pointBalance, total - discount - mileageUse)">모두 쓰기</button>
+                        </label>
+                    @endif
+                    <p x-show="pointUse" class="col-span-2 text-mist">− 포인트 <span class="num" x-text="won(pointUse)"></span> → 결제할 금액 <b class="num text-ink" x-text="won(pay)"></b>원</p>
                     <p x-show="discount || mileageUse" class="col-span-2 text-mist">
                         <span class="num" x-text="won(total)"></span>원
                         <span x-show="discount">− 쿠폰 <span class="num" x-text="won(discount)"></span></span>
