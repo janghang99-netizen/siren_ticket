@@ -37,6 +37,9 @@ return [
     // 혜택 원장 머클 루트를 올릴 곳. 체인이 정해지면 BlockchainAnchor 구현으로 교체
     'blockchain_anchor' => \App\Services\Benefits\LocalAnchor::class,
 
+    // 예약 작업(cron)을 걸 수 없는 호스팅에서만 true — 방문이 있을 때 응답 뒤에 밀린 예약 작업을 돌린다 (App\Http\Middleware\WebCron)
+    'web_cron' => (bool) env('SIREN_WEB_CRON', false),
+
     // NFT 티켓: 체인 구현과 컨트랙트 주소. 체인이 정해지면 TicketChain 구현으로 바꾼다
     'nft' => [
         // local(체인에 안 올림) / kaia

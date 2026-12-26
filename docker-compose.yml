@@ -41,6 +41,7 @@ x-app-env: &app-env
 services:
   db:
     image: mysql:8.4
+    restart: unless-stopped   # PC·도커가 다시 켜지면 같이 올라온다 (직접 끈 경우는 그대로)
     environment:
       MYSQL_DATABASE: siren
       MYSQL_USER: siren
@@ -62,6 +63,7 @@ services:
   app:
     build: ./app
     image: siren-app
+    restart: unless-stopped
     environment: *app-env
     ports:
       - "8090:80"
@@ -74,6 +76,7 @@ services:
   # 미결제 주문 만료(캐파·재고 반환)를 매분 실행
   scheduler:
     image: siren-app
+    restart: unless-stopped
     environment:
       <<: *app-env
       SKIP_MIGRATE: "1"

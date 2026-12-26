@@ -27,6 +27,7 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\EnsureAdminOtp::class,
         ]);
         $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
+        $middleware->append(\App\Http\Middleware\WebCron::class);   // SIREN_WEB_CRON=true 인 서버(cron 없는 호스팅)에서만 일한다
         $middleware->append(\App\Http\Middleware\BlockSearchIndexing::class);   // SITE_NOINDEX=true 인 개발 서버: 검색 노출 금지
         // 공연 티켓 판매 기능 켜기/끄기 (슈퍼관리자 설정)
         $middleware->alias(['ticketing' => \App\Http\Middleware\EnsureTicketingEnabled::class]);

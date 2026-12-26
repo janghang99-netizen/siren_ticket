@@ -281,6 +281,14 @@ Artisan::command('nft:retry', function (\App\Services\Nft\NftTicketService $nft)
 
 \Illuminate\Support\Facades\Schedule::command('nft:retry')->everyMinute()->withoutOverlapping();
 
+// 보낸 거래가 체인에 실제로 반영됐는지 다시 읽어 확인 — 안 됐으면 nft:retry 가 다시 보내게 되돌린다
+Artisan::command('nft:verify', function (\App\Services\Nft\NftTicketService $nft) {
+    $d = $nft->verifyChain();
+    $this->info("체인 확인 — 반영됨 {$d['ok']} · 다시 보냄 {$d['redo']} · 읽기 실패 {$d['error']}");
+})->purpose('NFT 발행·소각·입장 거래가 체인에 반영됐는지 확인한다');
+
+\Illuminate\Support\Facades\Schedule::command('nft:verify')->everyFiveMinutes()->withoutOverlapping();
+
 // 검표원 계정 (공연장 입구 휴대폰 검표 화면만 쓰는 계정) — 관리 화면 ‘검표원’에서도 만든다
 Artisan::command('staff:gate {email} {--name=검표원} {--gate= : 기본 게이트 이름 (예: 1번 게이트)}', function () {
     $email = strtolower(trim((string) $this->argument('email')));
@@ -616,3 +624,9 @@ Artisan::command('points:anchor-deploy', function () {
 \Illuminate\Support\Facades\Schedule::command('points:anchor --seal')->dailyAt('04:40')->withoutOverlapping();
 \Illuminate\Support\Facades\Schedule::command('points:anchor')->everyTenMinutes()->withoutOverlapping();
 \Illuminate\Support\Facades\Schedule::command('points:anchor-verify --chain')->dailyAt('05:00')->withoutOverlapping();
+
+// cron 을 걸 수 없는 호스팅용: 마지막으로 돈 뒤 때가 지난 예약 작업을 한 번씩 돌린다 (SIREN_WEB_CRON=true 면 방문 때 자동으로 불린다)
+Artisan::command('schedule:catch-up', function (\App\Services\ScheduleCatchUp $catchUp) {
+    $ran = $catchUp->run();
+    $this->info('돌린 예약 작업 '.count($ran).'개'.($ran ? ': '.implode(', ', $ran) : ''));
+})->purpose('놓친 예약 작업을 따라잡아 돌린다 (cron 없는 호스팅)');
